@@ -13,7 +13,7 @@ One ticket per step of [docs/STRATEGY.md](../docs/STRATEGY.md), numbered in buil
 | # | Step | Ticket | Status |
 |---|---|---|---|
 | 01 | 0.1 | [Set up the uv project, git and env files](01-step-0.1-project-setup.md) | Done |
-| 02 | 0.2 | [Copy the Meridian simulator into the project](02-step-0.2-copy-simulator.md) | To do |
+| 02 | 0.2 | [Copy the Meridian simulator into the project](02-step-0.2-copy-simulator.md) | Done |
 | 03 | 1.1 | [Build a first agent with read_metrics and a typed report](03-step-1.1-first-agent.md) | To do |
 | 04 | 1.2 | [Add the reading tools and read a trace of UC-01](04-step-1.2-reading-tools.md) | To do |
 | 05 | 1.3 | [Check in code that "resolved" needs healthy metrics](05-step-1.3-resolved-check.md) | To do |
