@@ -1,6 +1,7 @@
 """Command line: `uv run incident-center run --scenario <file> [--model M]`.
 
-Step 1.1 prints the report and the tool trace. The run recorder (step 1.4) will save them instead.
+Step 1.1 prints the report and the tool trace. Step 1.2 also saves a readable trace to results/traces/.
+The run recorder (step 1.4) adds one metrics line per run.
 """
 
 from __future__ import annotations
@@ -13,10 +14,12 @@ from dotenv import load_dotenv
 # PydanticAI prints a banner on import otherwise; keep the output readable.
 os.environ.setdefault("PYDANTIC_AI_NO_BANNER", "1")
 
+from pydantic_ai import capture_run_messages  # noqa: E402
 from pydantic_ai.exceptions import ModelAPIError, UnexpectedModelBehavior  # noqa: E402
 
 from incident_center.agent import IncidentDeps, build_agent, build_prompt  # noqa: E402
 from incident_center.config import resolve_model  # noqa: E402
+from incident_center.trace import save_trace  # noqa: E402
 from meridian.simulator import Simulator  # noqa: E402
 from meridian.tools import MeridianTools  # noqa: E402
 
@@ -38,6 +41,17 @@ def run(scenario: str, tier: str | None) -> int:
     print(f"{sim.scenario.scenario_id} | {model}")
     print(f"prompt: {build_prompt(brief)}\n")
 
+    # capture_run_messages keeps the conversation even when the run raises, so a failed run still has a trace
+    # (a failure is exactly when you most need to read what happened).
+    with capture_run_messages() as messages:
+        code = _run_agent(model, brief, deps)
+    title = f"{sim.scenario.scenario_id} on {model}"
+    path = save_trace(messages, f"{sim.scenario.scenario_id}-{tier or 'default'}", title)
+    print(f"\ntrace saved: {path.relative_to(path.parents[2])}")
+    return code
+
+
+def _run_agent(model: str, brief: dict, deps: IncidentDeps) -> int:
     try:
         result = build_agent(model).run_sync(build_prompt(brief), deps=deps)
     except UnexpectedModelBehavior as error:

@@ -1,4 +1,4 @@
-"""Step 1.1: the first agent. One tool (read_metrics) and a typed report.
+"""The single incident agent. Step 1.1: one tool (read_metrics) and a typed report. Step 1.2: the reading tools.
 
 Class 1: an agent = model + harness + runtime.
   - Model: chosen in configs/models.yaml (see config.py). The agent code never names a model.
@@ -21,8 +21,9 @@ from meridian.tools import MeridianTools
 # Kept short on purpose: class 2 measures what each request sends and moves detail into tools.
 INSTRUCTIONS = """\
 You are the first-line incident agent for the Meridian Exchange.
-Investigate the incident with the tools you have. Base every statement on tool results and cite their source_ref
-as evidence. You cannot act on the system yet, so never claim it is resolved unless metrics show it is healthy.
+Investigate the incident with the tools you have: start from the alert, then metrics (per instance to find which
+instance is affected), then logs, links between components and recent changes to find the cause.
+Base every statement on tool results and cite their source_ref (or alert/change ids) as evidence. You cannot act on the system yet, so never claim it is resolved unless metrics show it is healthy.
 If the tools give you no usable data, report insufficient_information.
 """
 
@@ -72,6 +73,65 @@ def read_metrics(ctx: RunContext[IncidentDeps], component: str, window_ticks: in
     return ctx.deps.tools.read_metrics(component, window_ticks, per_instance)
 
 
+# --- Step 1.2: reading tools ---------------------------------------------------------------------------------
+# All read-only: the agent can look but not touch (actions arrive in step 2.4, behind checks in class 5).
+# Each docstring says what the tool returns AND when to use it, because that is all the model knows about it
+# (Class 1: tools). Every call goes through MeridianTools, so it lands in the simulator's trace and costs one tick.
+
+
+def read_alert(ctx: RunContext[IncidentDeps], alert_id: str) -> dict[str, Any]:
+    """Read one alert by id (e.g. ALR-1001): rule, component, instance, state (open or resolved) and when it opened.
+
+    Use it first: the incident brief gives the alert id, and the alert says which component to look at.
+    """
+    return ctx.deps.tools.read_alert(alert_id)
+
+
+def list_alerts(ctx: RunContext[IncidentDeps], state: str = "open", component: str | None = None, limit: int = 20) -> dict[str, Any]:
+    """List alerts, newest last. state: open, resolved or all. Filter by component to keep the list short.
+
+    Use it to see whether other components are alerting too (a sign the cause is upstream or shared).
+    """
+    return ctx.deps.tools.list_alerts(state, component, limit)
+
+
+def read_logs(
+    ctx: RunContext[IncidentDeps],
+    component: str | None = None,
+    contains: str | None = None,
+    level: str | None = None,
+    since_tick: int | None = None,
+    limit: int = 50,
+) -> dict[str, Any]:
+    """Log lines, newest last. Filter by component, by text (contains), by level (INFO, WARN, ERROR) and since_tick.
+
+    Use it after the metrics show a problem, to find error messages that explain it (out of memory, timeouts,
+    refused connections). Always filter: unfiltered logs are long. `truncated: true` means there were more lines.
+    """
+    # limit defaults to 50 here (the simulator allows 200): fewer lines, fewer tokens. Class 2 replaces raw lines
+    # with templates and counts (step 2.2); for now the docstring asks the model to filter.
+    return ctx.deps.tools.read_logs(component, contains, level, since_tick, limit)
+
+
+def check_link(ctx: RunContext[IncidentDeps], source: str, target: str) -> dict[str, Any]:
+    """State of the network link from one component to another (up, degraded or down), e.g. order-gateway -> reference-db.
+
+    Use it when a component's errors could come from a dependency it cannot reach.
+    """
+    return ctx.deps.tools.check_link(source, target)
+
+
+def recent_changes(ctx: RunContext[IncidentDeps], component: str | None = None, limit: int = 10) -> dict[str, Any]:
+    """Recent deployments and config changes, newest first: change_id, component, kind, description, when, active.
+
+    Use it to check whether the problem started right after a change (a likely cause).
+    """
+    return ctx.deps.tools.recent_changes(component, limit)
+
+
+READING_TOOLS = [read_metrics, read_alert, list_alerts, read_logs, check_link, recent_changes]
+
+
 def build_agent(model: str) -> Agent[IncidentDeps, IncidentReport]:
     """Assemble the harness around a model. Same harness + different model = the comparison we want."""
     agent = Agent(
@@ -83,7 +143,8 @@ def build_agent(model: str) -> Agent[IncidentDeps, IncidentReport]:
         # fails. In this PydanticAI version one setting covers both.
         retries=2,
     )
-    agent.tool(read_metrics)
+    for tool in READING_TOOLS:
+        agent.tool(tool)
     return agent
 
 
