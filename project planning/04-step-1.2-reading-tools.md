@@ -2,7 +2,7 @@
 
 **Type:** Task
 **Project:** Meridian final project · Class 1: agent harness
-**Status:** Done, except a real-model trace (API key in .env still expired on 2026-11-27)
+**Status:** Done
 **Depends on:** 03-step-1.1-first-agent.md
 **Class points:** Tools and the loop; reading a trace to diagnose
 
@@ -12,7 +12,7 @@ Give the agent the alert, logs, links and changes tools, all read-only.
 **Acceptance Criteria**
 - [x] The agent can call each reading tool on UC-01 and every call shows in the trace (checked offline: a scripted model called all six; each appears in the simulator trace, one tick each)
 - [x] Each tool has a description that says what it returns and when to use it
-- [ ] A trace of one UC-01 run is saved and can be read step by step (model call → tool call → result) (renderer and saving work, including failed runs and rejections; a real mini trace is pending a valid key)
+- [x] A trace of one UC-01 run is saved and can be read step by step (model call → tool call → result) (real gpt-4.1-mini run on 2026-11-27, 36 model calls: `results/traces/20261127-202358-s01-gateway-latency-default-2e3207.md`)
 
 **Definition of done**
 - [x] Code comments explain the why and name the class each idea comes from
