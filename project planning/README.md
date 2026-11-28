@@ -23,7 +23,7 @@ One ticket per step of [docs/STRATEGY.md](../docs/STRATEGY.md), numbered in buil
 | 09 | 2.2 | [Add a log tool that returns templates with counts](09-step-2.2-log-templates.md) | Done |
 | 10 | 2.3 | [Group alerts and add a runbook finder](10-step-2.3-alerts-runbooks.md) | Done |
 | 11 | 2.4 | [Add actions with idempotency keys and action_status](11-step-2.4-idempotent-actions.md) | Done |
-| 12 | 2.5 | [Run UC-05, UC-07, UC-10 plus earlier cases on mini and tag v2](12-step-2.5-v2-runs.md) | To do |
+| 12 | 2.5 | [Run UC-05, UC-07, UC-10 plus earlier cases on mini and tag v2](12-step-2.5-v2-runs.md) | Done |
 | 13 | 3.1 | [Build an MCP incidents server with FastMCP](13-step-3.1-incidents-mcp.md) | To do |
 | 14 | 3.2 | [Connect the agent to MCP servers](14-step-3.2-mcp-client.md) | To do |
 | 15 | 3.3 | [Add a gatekeeper with a tool lockfile and tool selection](15-step-3.3-gatekeeper.md) | To do |
