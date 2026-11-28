@@ -160,6 +160,7 @@ def build_record(
     trace: list[ToolCall],
     latency_s: float,
     trace_path: Path,
+    tools: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Everything about one run, as one flat-ish dict. Field names stay stable: later analysis depends on them."""
     usage = usage_from_messages(messages)
@@ -189,6 +190,11 @@ def build_record(
         "report_status": getattr(report, "status", None),
         **verdict,
         **usage,
+        # Step 3.3: what the model was offered. tools_offered = native + MCP tools the gatekeeper allowed;
+        # mcp_tools_refused counts refusals by reason; mcp_refusals names the ones that point to a problem.
+        "tools_offered": (tools["native"] + tools["mcp_tools_offered"]) if tools else None,
+        "mcp_tools_refused": tools["mcp_tools_refused"] if tools else None,
+        "mcp_refusals": tools["mcp_refusals"] if tools else None,
         "tool_calls": len(trace),
         "tool_errors": sum(1 for c in trace if c.error),
         # Effects the executor really applied (its audit log), not tool calls: a rejected call, a timeout's repeat

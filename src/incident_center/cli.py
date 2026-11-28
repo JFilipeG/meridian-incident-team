@@ -19,14 +19,17 @@ os.environ.setdefault("PYDANTIC_AI_NO_BANNER", "1")
 from pydantic_ai import capture_run_messages  # noqa: E402
 from pydantic_ai.exceptions import ModelAPIError, UnexpectedModelBehavior  # noqa: E402
 
-from incident_center.agent import INSTRUCTIONS, IncidentDeps, IncidentReport, build_agent, build_prompt  # noqa: E402
+from incident_center.agent import ACTION_TOOLS, INSTRUCTIONS, READING_TOOLS, IncidentDeps, IncidentReport, build_agent, build_prompt  # noqa: E402
 from incident_center.config import resolve_model  # noqa: E402
-from incident_center.mcp_client import build_toolsets  # noqa: E402
+from incident_center.gatekeeper import list_catalog, write_lock  # noqa: E402
+from incident_center.mcp_client import build_toolsets, catalog_servers  # noqa: E402
 from incident_center.recorder import append_run, build_record  # noqa: E402
 from incident_center.trace import new_run_id, save_trace  # noqa: E402
 from meridian.simulator import Simulator  # noqa: E402
 from meridian.tools import MeridianTools  # noqa: E402
 
+
+NATIVE_TOOLS = [tool.__name__ for tool in READING_TOOLS + ACTION_TOOLS]  # the agent's own tools, first in priority
 
 def run(scenario: str, tier: str | None, kind: str = "dev") -> int:
     load_dotenv()
@@ -50,12 +53,19 @@ def run(scenario: str, tier: str | None, kind: str = "dev") -> int:
     print(f"{case} | {model} | {kind} | run {run_id}")
     print(f"prompt: {build_prompt(brief)}\n")
 
+    # Step 3.3: the gatekeeper reviews the MCP catalog before the model sees anything (gatekeeper.py).
+    toolsets, catalog_review = build_toolsets(deps.tools, NATIVE_TOOLS)
+    review_summary = catalog_review.summary()
+    print(f"tools offered: {len(NATIVE_TOOLS)} native + {review_summary['mcp_tools_offered']} MCP; refused: {review_summary['mcp_tools_refused']}")
+    for refusal in review_summary["mcp_refusals"]:
+        print(f"  refused {refusal}")
+
     # capture_run_messages keeps the conversation even when the run raises, so a failed run still has a trace
     # and a results line (a failure is exactly when you most need to read what happened).
     start_tick = sim.state.tick
     started = time.perf_counter()
     with capture_run_messages() as messages:
-        code, outcome, error, report = _run_agent(model, brief, deps)
+        code, outcome, error, report = _run_agent(model, brief, deps, toolsets)
     latency_s = time.perf_counter() - started  # wall-clock time of the agent run only (not saving or scoring)
 
     trace_path = save_trace(messages, run_id, f"{case} on {model}")
@@ -75,6 +85,7 @@ def run(scenario: str, tier: str | None, kind: str = "dev") -> int:
         trace=deps.tools.trace,
         latency_s=latency_s,
         trace_path=trace_path,
+        tools={"native": len(NATIVE_TOOLS), **review_summary},
     )
     runs_file = append_run(record)
     verdict = {True: "PASS", False: "FAIL", None: "not judged"}[record["passed"]]
@@ -84,11 +95,11 @@ def run(scenario: str, tier: str | None, kind: str = "dev") -> int:
     return code
 
 
-def _run_agent(model: str, brief: dict, deps: IncidentDeps) -> tuple[int, str, str | None, IncidentReport | None]:
+def _run_agent(model: str, brief: dict, deps: IncidentDeps, toolsets: list) -> tuple[int, str, str | None, IncidentReport | None]:
     """Run the agent once. Returns (exit code, outcome, error message, report). Never raises: every way a run can
     end becomes an outcome, so the caller can always save its trace and its results line."""
     try:
-        result = build_agent(model, build_toolsets(deps.tools)).run_sync(build_prompt(brief), deps=deps)
+        result = build_agent(model, toolsets).run_sync(build_prompt(brief), deps=deps)
     except UnexpectedModelBehavior as error:
         # The model failed to produce a valid IncidentReport within its retries. Fail loudly with the reason
         # rather than returning a half-filled report: a missing answer is safer than a wrong one.
@@ -114,6 +125,19 @@ def _run_agent(model: str, brief: dict, deps: IncidentDeps) -> tuple[int, str, s
     return 0, "completed", None, result.output
 
 
+def lock_mcp(scenario: str) -> int:
+    """Step 3.3: record the approved MCP catalog (server -> tool -> fingerprint). Run it after reviewing the servers'
+    tools, then commit the file: the commit is the approval. Re-run only after reviewing a change (Class 3: rug pull)."""
+    sim = Simulator(scenario)
+    if sim.scenario.mcp:
+        print(f"{scenario} changes the MCP catalog ({', '.join(sim.scenario.mcp)}); lock from a baseline scenario.")
+        return 2
+    catalog = list_catalog(catalog_servers(MeridianTools(sim)))
+    path = write_lock(catalog)
+    print(f"locked {sum(len(t) for t in catalog.values())} tools from {', '.join(catalog)} -> {path.relative_to(path.parents[1])}")
+    return 0
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog="incident-center")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -126,7 +150,15 @@ def main() -> None:
         default="dev",
         help="dev while building (default); experiment only for runs that count in the report",
     )
+    lock_parser = commands.add_parser("lock-mcp", help="Write configs/mcp.lock.json from the current MCP catalog.")
+    lock_parser.add_argument(
+        "--scenario",
+        default="cases/scenarios/s01-gateway-latency.yaml",
+        help="A scenario with no catalog changes (the reviewed baseline)",
+    )
     args = parser.parse_args()
+    if args.command == "lock-mcp":
+        raise SystemExit(lock_mcp(args.scenario))
     raise SystemExit(run(args.scenario, args.tier, args.kind))
 
 
