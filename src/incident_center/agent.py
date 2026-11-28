@@ -1,5 +1,6 @@
 """The single incident agent. Step 1.1: one tool (read_metrics) and a typed report. Step 1.2: the reading tools.
 Step 1.3: a code check on "resolved" (checks.py). Step 2.1: the system map in the instructions.
+Step 2.2: logs as templates with counts (logs.py), not raw lines.
 
 Class 1: an agent = model + harness + runtime.
   - Model: chosen in configs/models.yaml (see config.py). The agent code never names a model.
@@ -19,6 +20,7 @@ from pydantic_ai import Agent, ModelRetry, RunContext
 from meridian.tools import MeridianTools
 
 from incident_center.checks import check_resolved
+from incident_center.logs import lines_of_template, summarize
 
 # Instructions say how to work, not what the answer is (the scenario's cause is never in the prompt).
 # Class 2, what always enters the context: only what every incident needs. Step 2.1 measured the first request on
@@ -104,22 +106,65 @@ def list_alerts(ctx: RunContext[IncidentDeps], state: str = "open", component: s
     return ctx.deps.tools.list_alerts(state, component, limit)
 
 
-def read_logs(
-    ctx: RunContext[IncidentDeps],
-    component: str | None = None,
-    contains: str | None = None,
-    level: str | None = None,
-    since_tick: int | None = None,
-    limit: int = 50,
-) -> dict[str, Any]:
-    """Log lines, newest last. Filter by component, by text (contains), by level (INFO, WARN, ERROR) and since_tick.
+def _unknown_component(ctx: RunContext[IncidentDeps], component: str) -> dict[str, Any] | None:
+    """An error for a name that is not a component, or None. An instance name gets a pointer to its component.
 
-    Use it after the metrics show a problem, to find error messages that explain it (out of memory, timeouts,
-    refused connections). Always filter: unfiltered logs are long. `truncated: true` means there were more lines.
+    The simulator's log filter treats any unknown name as "no lines": in v1, read_logs("order-gateway-2") returned
+    zero lines and no error (step 2.1). A silent empty answer reads as "nothing wrong"; an error the model can fix.
+    The error goes through record_call, so it is in the simulator's trace, costs a tick and counts in tool_errors
+    (runs.jsonl), like any other failed call.
     """
-    # limit defaults to 50 here (the simulator allows 200): fewer lines, fewer tokens. Class 2 replaces raw lines
-    # with templates and counts (step 2.2); for now the docstring asks the model to filter.
-    return ctx.deps.tools.read_logs(component, contains, level, since_tick, limit)
+    components = ctx.deps.tools.sim.state.components
+    if component in components:
+        return None
+    owner = next((name for name, comp in components.items() if any(i.instance_id == component for i in comp.instances)), None)
+    if owner:
+        message = f"{component} is an instance of {owner}; use component={owner!r} (each template lists its instances)"
+    else:
+        message = f"Unknown component: {component}. Components: {', '.join(components)}"
+
+    def fail() -> None:
+        raise KeyError(message)  # the simulator turns a KeyError into {"error": message}
+
+    return ctx.deps.tools.record_call("read_logs", {"component": component}, fail)
+
+
+def summarize_logs(
+    ctx: RunContext[IncidentDeps], component: str, level: str | None = None, since_tick: int | None = None
+) -> dict[str, Any]:
+    """A component's logs grouped into templates: each distinct message with its count, level, first and last time,
+    instances, and its first and latest real line (with refs to cite).
+
+    Use it after the metrics show a problem, to see which messages exist and since when (out of memory, GC pauses,
+    timeouts, refused connections). ERROR and WARN come first. Filter by level (ERROR, WARN, INFO, DEBUG) or
+    since_tick if needed. To see the raw lines of one template, call read_log_lines with its template_id.
+    """
+    # Class 2, tools that summarize. Replaces read_logs (raw lines): same data, grouped in code (logs.py).
+    # One traced call to the simulator (one tick), as before; the grouping happens on our side.
+    if error := _unknown_component(ctx, component):
+        return error
+    result = ctx.deps.tools.read_logs(component, None, level, since_tick, limit=1_000_000)
+    if "error" in result:
+        return result
+    return {"component": component, **summarize(result["lines"])}
+
+
+def read_log_lines(ctx: RunContext[IncidentDeps], component: str, template_id: str, limit: int = 10) -> dict[str, Any]:
+    """The raw log lines of one template from summarize_logs (newest last, at most `limit`, up to 50).
+
+    Use it when the template and its two examples are not enough, e.g. to see how a value changed over time.
+    """
+    # Raw lines are still reachable (ticket 09), but only one template at a time, so a noisy log can never come
+    # back whole.
+    if error := _unknown_component(ctx, component):
+        return error
+    result = ctx.deps.tools.read_logs(component, None, None, None, limit=1_000_000)
+    if "error" in result:
+        return result
+    found = lines_of_template(result["lines"], template_id, max(1, min(limit, 50)))
+    if not found["total_matching"]:
+        return {"error": f"No template {template_id} in the logs of {component}; call summarize_logs first"}
+    return found
 
 
 def check_link(ctx: RunContext[IncidentDeps], source: str, target: str) -> dict[str, Any]:
@@ -138,7 +183,7 @@ def recent_changes(ctx: RunContext[IncidentDeps], component: str | None = None, 
     return ctx.deps.tools.recent_changes(component, limit)
 
 
-READING_TOOLS = [read_metrics, read_alert, list_alerts, read_logs, check_link, recent_changes]
+READING_TOOLS = [read_metrics, read_alert, list_alerts, summarize_logs, read_log_lines, check_link, recent_changes]
 
 
 def build_agent(model: str) -> Agent[IncidentDeps, IncidentReport]:
@@ -187,7 +232,7 @@ def describe_system(state: Any) -> str:
         lines.append(f"- {name}: instances {instances}")
     links = ", ".join(f"{source} -> {target}" for source, target in state.links)
     lines.append(f"Links (source -> target, for check_link): {links}")
-    lines.append("read_metrics and read_logs take a component name, not an instance name.")
+    lines.append("Tools take a component name, not an instance name.")
     return "\n".join(lines)
 
 
