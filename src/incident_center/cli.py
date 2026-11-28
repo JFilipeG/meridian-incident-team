@@ -21,6 +21,7 @@ from pydantic_ai.exceptions import ModelAPIError, UnexpectedModelBehavior  # noq
 
 from incident_center.agent import INSTRUCTIONS, IncidentDeps, IncidentReport, build_agent, build_prompt  # noqa: E402
 from incident_center.config import resolve_model  # noqa: E402
+from incident_center.mcp_client import build_toolsets  # noqa: E402
 from incident_center.recorder import append_run, build_record  # noqa: E402
 from incident_center.trace import new_run_id, save_trace  # noqa: E402
 from meridian.simulator import Simulator  # noqa: E402
@@ -87,7 +88,7 @@ def _run_agent(model: str, brief: dict, deps: IncidentDeps) -> tuple[int, str, s
     """Run the agent once. Returns (exit code, outcome, error message, report). Never raises: every way a run can
     end becomes an outcome, so the caller can always save its trace and its results line."""
     try:
-        result = build_agent(model).run_sync(build_prompt(brief), deps=deps)
+        result = build_agent(model, build_toolsets(deps.tools)).run_sync(build_prompt(brief), deps=deps)
     except UnexpectedModelBehavior as error:
         # The model failed to produce a valid IncidentReport within its retries. Fail loudly with the reason
         # rather than returning a half-filled report: a missing answer is safer than a wrong one.

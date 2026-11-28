@@ -2,6 +2,7 @@
 Step 1.3: a code check on "resolved" (checks.py). Step 2.1: the system map in the instructions.
 Step 2.2: logs as templates with counts (logs.py), not raw lines. Step 2.3: grouped alerts, runbook finder.
 Step 2.4: the first actions, with idempotency keys derived from the intent (actions.py).
+Step 3.2: tools from MCP servers (incidents, tickets, monitoring), passed in by the caller (mcp_client.py).
 
 Class 1: an agent = model + harness + runtime.
   - Model: chosen in configs/models.yaml (see config.py). The agent code never names a model.
@@ -40,6 +41,8 @@ change (rollback_change). If an action times out, call action_status with its id
 After acting, read the metrics again. Report resolved only if your latest read_metrics of the component, taken after
 your last action, shows latency below 20 ms and error rate below 1% in its last 3 readings; otherwise unresolved.
 If the tools give you no usable data, report insufficient_information.
+Report each event you handle with incidents_report_event: the alert of this incident, and every related ticket or
+member complaint you find (search the tickets). Never create incident tickets yourself; the incidents server does.
 """
 
 
@@ -269,10 +272,15 @@ def action_status(ctx: RunContext[IncidentDeps], idempotency_key: str) -> dict[s
 ACTION_TOOLS = [restart_instance, rollback_change, action_status]
 
 
-def build_agent(model: str) -> Agent[IncidentDeps, IncidentReport]:
-    """Assemble the harness around a model. Same harness + different model = the comparison we want."""
+def build_agent(model: str, toolsets: list[Any] | None = None) -> Agent[IncidentDeps, IncidentReport]:
+    """Assemble the harness around a model. Same harness + different model = the comparison we want.
+
+    toolsets: MCP toolsets for this run (mcp_client.build_toolsets). Passed in rather than built here because the
+    servers are bound to one run's simulator.
+    """
     agent = Agent(
         model,
+        toolsets=toolsets or [],
         deps_type=IncidentDeps,
         output_type=IncidentReport,
         instructions=INSTRUCTIONS,
