@@ -40,17 +40,22 @@ def fingerprint(description: str | None, schema: dict[str, Any] | None) -> str:
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
 
 
-async def _list(servers: dict[str, FastMCP]) -> dict[str, dict[str, str]]:
+async def _list(servers: dict[str, FastMCP]) -> dict[str, dict[str, tuple[str, str]]]:
     catalog = {}
     for name, server in servers.items():
         async with Client(server) as client:
-            catalog[name] = {tool.name: fingerprint(tool.description, tool.input_schema) for tool in await client.list_tools()}
+            catalog[name] = {t.name: (fingerprint(t.description, t.input_schema), t.description or "") for t in await client.list_tools()}
     return catalog
 
 
-def list_catalog(servers: dict[str, FastMCP]) -> dict[str, dict[str, str]]:
-    """{server: {tool: fingerprint}}, read through a real MCP client (what the model would be offered)."""
+def list_described_catalog(servers: dict[str, FastMCP]) -> dict[str, dict[str, tuple[str, str]]]:
+    """{server: {tool: (fingerprint, description)}}, read through a real MCP client (what the model would get)."""
     return asyncio.run(_list(servers))
+
+
+def list_catalog(servers: dict[str, FastMCP]) -> dict[str, dict[str, str]]:
+    """{server: {tool: fingerprint}}: the shape of the lockfile."""
+    return {server: {tool: fp for tool, (fp, _) in tools.items()} for server, tools in list_described_catalog(servers).items()}
 
 
 def write_lock(catalog: dict[str, dict[str, str]], path: Path = LOCK_FILE) -> Path:
@@ -70,6 +75,8 @@ def load_selection(task: str = "incident", path: Path = SELECTION_FILE) -> set[s
 @dataclass
 class Review:
     allowed: dict[str, set[str]] = field(default_factory=dict)  # server -> tools offered to the model
+    # server -> tool -> the description that was reviewed. The run's filter checks it again (see mcp_client.py).
+    approved_descriptions: dict[str, dict[str, str]] = field(default_factory=dict)
     refused: list[dict[str, str]] = field(default_factory=list)  # {server, tool, reason}
 
     def summary(self) -> dict[str, Any]:

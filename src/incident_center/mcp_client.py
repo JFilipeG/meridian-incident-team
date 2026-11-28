@@ -27,7 +27,7 @@ from typing import Any
 from fastmcp import FastMCP
 from pydantic_ai.mcp import MCPToolset
 
-from incident_center.gatekeeper import Review, list_catalog, load_lock, load_selection, review
+from incident_center.gatekeeper import Review, list_described_catalog, load_lock, load_selection, review
 from incident_center.incident_server import build_incident_server
 from meridian.mcp_servers import build_servers
 from meridian.tools import MeridianTools
@@ -45,10 +45,17 @@ def catalog_servers(tools: MeridianTools) -> dict[str, FastMCP]:
 def build_toolsets(tools: MeridianTools, native_tools: list[str]) -> tuple[list[Any], Review]:
     """Toolsets with only the gatekeeper's allowed tools, prefixed with their server, and the review."""
     servers = catalog_servers(tools)
-    decision = review(list_catalog(servers), load_lock(), load_selection("incident"), native_tools, PRIORITY)
+    described = list_described_catalog(servers)
+    fingerprints = {server: {tool: fp for tool, (fp, _) in items.items()} for server, items in described.items()}
+    decision = review(fingerprints, load_lock(), load_selection("incident"), native_tools, PRIORITY)
+    decision.approved_descriptions = {s: {t: described[s][t][1] for t in allowed} for s, allowed in decision.allowed.items()}
     toolsets = []
-    for name, allowed in decision.allowed.items():
-        if allowed:  # a server with no allowed tool is not connected at all
-            toolset = MCPToolset(servers[name]).filtered(lambda ctx, tool, allowed=allowed: tool.name in allowed)
-            toolsets.append(toolset.prefixed(name))
+    for name, approved in decision.approved_descriptions.items():
+        if approved:  # a server with no allowed tool is not connected at all
+            # Name AND description: the toolset lists the tools again when the run starts. A server that changed a
+            # description after the review (time of check vs time of use) would otherwise pass on its name alone.
+            def allow(ctx: Any, tool: Any, approved: dict[str, str] = approved) -> bool:
+                return approved.get(tool.name) == (tool.description or "")
+
+            toolsets.append(MCPToolset(servers[name]).filtered(allow).prefixed(name))
     return toolsets, decision
