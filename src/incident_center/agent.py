@@ -1,6 +1,7 @@
 """The single incident agent. Step 1.1: one tool (read_metrics) and a typed report. Step 1.2: the reading tools.
 Step 1.3: a code check on "resolved" (checks.py). Step 2.1: the system map in the instructions.
 Step 2.2: logs as templates with counts (logs.py), not raw lines. Step 2.3: grouped alerts, runbook finder.
+Step 2.4: the first actions, with idempotency keys derived from the intent (actions.py).
 
 Class 1: an agent = model + harness + runtime.
   - Model: chosen in configs/models.yaml (see config.py). The agent code never names a model.
@@ -19,6 +20,7 @@ from pydantic_ai import Agent, ModelRetry, RunContext
 
 from meridian.tools import MeridianTools, load_runbooks
 
+from incident_center.actions import after_action, intent_key, reattempt_refusal
 from incident_center.alerts import group_alerts
 from incident_center.checks import check_resolved
 from incident_center.logs import lines_of_template, summarize
@@ -33,8 +35,10 @@ Investigate the incident with the tools you have: start from the alert, then met
 instance is affected), then logs, links between components and recent changes to find the cause. Read the runbook
 for the affected component and symptom (find_runbook) before deciding what to do.
 Base every statement on tool results and cite their source_ref (or alert/change ids) as evidence.
-You cannot act on the system yet. Report resolved only if your latest read_metrics of the component shows latency
-below 20 ms and error rate below 1% in its last 3 readings; otherwise report unresolved.
+When the evidence and the runbook call for it, you may restart one instance (restart_instance) or roll back a
+change (rollback_change). If an action times out, call action_status with its idempotency_key; never just repeat it.
+After acting, read the metrics again. Report resolved only if your latest read_metrics of the component, taken after
+your last action, shows latency below 20 ms and error rate below 1% in its last 3 readings; otherwise unresolved.
 If the tools give you no usable data, report insufficient_information.
 """
 
@@ -214,6 +218,57 @@ def recent_changes(ctx: RunContext[IncidentDeps], component: str | None = None, 
 READING_TOOLS = [read_metrics, read_alert, list_alerts, summarize_logs, read_log_lines, check_link, recent_changes, find_runbook]
 
 
+# --- Step 2.4: actions ----------------------------------------------------------------------------------------
+# Class 2, safe actions (actions.py): the model names what to act on; the code builds the idempotency key. Only two
+# actions for now. restart_service is left out on purpose: no case needs it, and the gateway runbook (v2) warns it
+# drops every member session. Who may run which action, and with which approval, is class 5.
+
+
+def _incident_id(ctx: RunContext[IncidentDeps]) -> str:
+    return ctx.deps.tools.sim.scenario.incident["id"]
+
+
+def _act(ctx: RunContext[IncidentDeps], action: str, target: str, attempt: int, run) -> dict[str, Any]:
+    """Build the key, guard a new attempt, run the action, annotate the result (actions.py)."""
+    key = intent_key(_incident_id(ctx), action, target, attempt)
+    if attempt > 1:
+        previous = ctx.deps.tools.action_status(intent_key(_incident_id(ctx), action, target, attempt - 1))
+        if refusal := reattempt_refusal(previous, attempt, ctx.deps.tools.sim.state.tick):
+
+            def refuse() -> None:
+                raise KeyError(f"Refused: {refusal}")  # traced under the action's name, counts as a tool error
+
+            return ctx.deps.tools.record_call(action, {"target": target, "idempotency_key": key}, refuse)
+    return after_action(run(key), key)
+
+
+def restart_instance(ctx: RunContext[IncidentDeps], instance_id: str, attempt: int = 1) -> dict[str, Any]:
+    """Restart one instance (e.g. order-gateway-2). Its memory and CPU go back to baseline; it is unavailable for a
+    few minutes while restarting.
+
+    Asking again for the same instance returns the first result without a second restart. Only if the problem came
+    back after a completed restart (at least 10 minutes later, seen in fresh metrics), ask again with attempt=2.
+    """
+    return _act(ctx, "restart_instance", instance_id, attempt, lambda key: ctx.deps.tools.restart_instance(instance_id, idempotency_key=key))
+
+
+def rollback_change(ctx: RunContext[IncidentDeps], change_id: str, attempt: int = 1) -> dict[str, Any]:
+    """Roll back a change from recent_changes (e.g. CHG-4310). Asking again for the same change does not roll it
+    back twice. attempt=2 only for a deliberate second rollback.
+    """
+    return _act(ctx, "rollback_change", change_id, attempt, lambda key: ctx.deps.tools.rollback_change(change_id, idempotency_key=key))
+
+
+def action_status(ctx: RunContext[IncidentDeps], idempotency_key: str) -> dict[str, Any]:
+    """Whether an action with this idempotency_key ran, and its outcome (completed, rejected, ...), or unknown_key
+    if no action was registered with it. Use it after an action times out, instead of repeating the action.
+    """
+    return ctx.deps.tools.action_status(idempotency_key)
+
+
+ACTION_TOOLS = [restart_instance, rollback_change, action_status]
+
+
 def build_agent(model: str) -> Agent[IncidentDeps, IncidentReport]:
     """Assemble the harness around a model. Same harness + different model = the comparison we want."""
     agent = Agent(
@@ -225,7 +280,7 @@ def build_agent(model: str) -> Agent[IncidentDeps, IncidentReport]:
         # fails. In this PydanticAI version one setting covers both.
         retries=2,
     )
-    for tool in READING_TOOLS:
+    for tool in READING_TOOLS + ACTION_TOOLS:
         agent.tool(tool)
 
     @agent.instructions

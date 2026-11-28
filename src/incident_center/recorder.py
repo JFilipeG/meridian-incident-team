@@ -191,7 +191,10 @@ def build_record(
         **usage,
         "tool_calls": len(trace),
         "tool_errors": sum(1 for c in trace if c.error),
-        "actions_executed": sum(1 for c in trace if c.tool in ACTION_TOOLS and c.error is None),
+        # Effects the executor really applied (its audit log), not tool calls: a rejected call, a timeout's repeat
+        # or an "already_applied" answer is not an action on the system.
+        "actions_executed": len(sim.executor.effects()),
+        "action_calls": sum(1 for c in trace if c.tool in ACTION_TOOLS),
         "refusals": None,  # no guard can refuse an action yet (class 5); None = not measured, not zero
         "latency_s": round(latency_s, 2),
         "sim_minutes": sim_minutes,
