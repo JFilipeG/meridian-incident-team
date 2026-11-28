@@ -1,4 +1,5 @@
 """The single incident agent. Step 1.1: one tool (read_metrics) and a typed report. Step 1.2: the reading tools.
+Step 1.3: a code check on "resolved" (checks.py).
 
 Class 1: an agent = model + harness + runtime.
   - Model: chosen in configs/models.yaml (see config.py). The agent code never names a model.
@@ -13,9 +14,11 @@ from dataclasses import dataclass
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field, model_validator
-from pydantic_ai import Agent, RunContext
+from pydantic_ai import Agent, ModelRetry, RunContext
 
 from meridian.tools import MeridianTools
+
+from incident_center.checks import check_resolved
 
 # Instructions say how to work, not what the answer is (the scenario's cause is never in the prompt).
 # Kept short on purpose: class 2 measures what each request sends and moves detail into tools.
@@ -23,7 +26,9 @@ INSTRUCTIONS = """\
 You are the first-line incident agent for the Meridian Exchange.
 Investigate the incident with the tools you have: start from the alert, then metrics (per instance to find which
 instance is affected), then logs, links between components and recent changes to find the cause.
-Base every statement on tool results and cite their source_ref (or alert/change ids) as evidence. You cannot act on the system yet, so never claim it is resolved unless metrics show it is healthy.
+Base every statement on tool results and cite their source_ref (or alert/change ids) as evidence.
+You cannot act on the system yet. Report resolved only if your latest read_metrics of the component shows latency
+below 20 ms and error rate below 1% in its last 3 readings; otherwise report unresolved.
 If the tools give you no usable data, report insufficient_information.
 """
 
@@ -36,6 +41,10 @@ class IncidentDeps:
     """
 
     tools: MeridianTools  # the simulator's tools; every call is traced and moves simulated time forward
+    # The component the incident was raised on (from the alert), known to the harness before the model runs.
+    # The "resolved" check uses it instead of the component the model writes in its report: otherwise a report
+    # about a healthy neighbour (e.g. reference-db) would pass as "resolved". None if the incident has no alert.
+    component: str | None = None
 
 
 class IncidentReport(BaseModel):
@@ -145,6 +154,20 @@ def build_agent(model: str) -> Agent[IncidentDeps, IncidentReport]:
     )
     for tool in READING_TOOLS:
         agent.tool(tool)
+
+    @agent.output_validator
+    def resolved_needs_healthy_metrics(ctx: RunContext[IncidentDeps], report: IncidentReport) -> IncidentReport:
+        # Class 1, accepting the result: the instructions ask for the same rule, but the harness enforces it.
+        # The check reads the simulator's own trace (what was really called), not the evidence the model cites.
+        # It lives here and not in IncidentReport because it needs run state (deps), which a pydantic validator
+        # cannot see. ModelRetry sends the message back to the model; it counts against `retries`, so a model
+        # that keeps claiming resolved ends the run with a failure instead of a false report.
+        if report.status == "resolved":
+            problem = check_resolved(ctx.deps.component or report.component, ctx.deps.tools.trace)
+            if problem:
+                raise ModelRetry(problem)
+        return report
+
     return agent
 
 

@@ -36,7 +36,10 @@ def run(scenario: str, tier: str | None) -> int:
         print(error)
         return 2
     sim = Simulator(scenario)  # a fresh world per run: same scenario + seed = same incident
-    deps = IncidentDeps(tools=MeridianTools(sim))
+    # The scenario's alert is "rule/component" (e.g. latency_high/order-gateway). Read from the scenario, not
+    # through a tool, so it costs no simulated time and does not appear in the agent's trace.
+    _, _, component = str(sim.scenario.incident.get("alert", "")).partition("/")
+    deps = IncidentDeps(tools=MeridianTools(sim), component=component or None)
     brief = sim.incident_brief()
     print(f"{sim.scenario.scenario_id} | {model}")
     print(f"prompt: {build_prompt(brief)}\n")
