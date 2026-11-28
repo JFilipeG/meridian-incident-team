@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any
 
 import yaml
-from pydantic_ai.messages import ModelMessage, ModelResponse
+from pydantic_ai.messages import ModelMessage, ModelRequest, ModelResponse
 
 from incident_center import STEP
 from incident_center.checks import ACTION_TOOLS
@@ -60,6 +60,14 @@ def instructions_hash(instructions: str) -> str:
     """A short fingerprint of the instructions: two runs with the same hash got the same instructions, so a change
     in results is not a hidden prompt edit."""
     return hashlib.sha256(instructions.encode("utf-8")).hexdigest()[:12]
+
+
+def sent_instructions(messages: list[ModelMessage], fallback: str) -> str:
+    """The instructions the model actually received on the first request: the static text plus anything added at
+    run time (since step 2.1, the system map). Hashing only the static text would hide a change in the dynamic part.
+    Falls back to the static text when the run failed before any request was built."""
+    first = next((m for m in messages if isinstance(m, ModelRequest) and m.instructions), None)
+    return first.instructions if first else fallback
 
 
 def usage_from_messages(messages: list[ModelMessage]) -> dict[str, Any]:
@@ -171,7 +179,7 @@ def build_record(
         **code_version(),
         "configuration": configuration,
         "models": models,
-        "instructions_hash": instructions_hash(instructions),
+        "instructions_hash": instructions_hash(sent_instructions(messages, instructions)),
         "case": case,
         "scenario_file": scenario_file,
         "run_number": next_run_number(case, configuration, models, kind),

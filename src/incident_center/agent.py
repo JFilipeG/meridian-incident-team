@@ -1,5 +1,5 @@
 """The single incident agent. Step 1.1: one tool (read_metrics) and a typed report. Step 1.2: the reading tools.
-Step 1.3: a code check on "resolved" (checks.py).
+Step 1.3: a code check on "resolved" (checks.py). Step 2.1: the system map in the instructions.
 
 Class 1: an agent = model + harness + runtime.
   - Model: chosen in configs/models.yaml (see config.py). The agent code never names a model.
@@ -21,7 +21,8 @@ from meridian.tools import MeridianTools
 from incident_center.checks import check_resolved
 
 # Instructions say how to work, not what the answer is (the scenario's cause is never in the prompt).
-# Kept short on purpose: class 2 measures what each request sends and moves detail into tools.
+# Class 2, what always enters the context: only what every incident needs. Step 2.1 measured the first request on
+# UC-01 at 889 tokens, most of it tool definitions; runbooks and log detail stay behind tools (fetched on demand).
 INSTRUCTIONS = """\
 You are the first-line incident agent for the Meridian Exchange.
 Investigate the incident with the tools you have: start from the alert, then metrics (per instance to find which
@@ -75,7 +76,6 @@ def read_metrics(ctx: RunContext[IncidentDeps], component: str, window_ticks: in
 
     window_ticks: number of readings (1 to 30). per_instance=true adds memory, CPU, latency and status for each
     instance, which shows which instance has a problem. Cite source_ref as evidence.
-    Components: order-gateway, matching-engine, market-data, settlement, reference-db.
     """
     # The docstring above IS the tool's contract for the model (Class 1: tools). PydanticAI sends it, with the
     # argument types, as the tool description. A vague docstring means the model guesses how to use the tool.
@@ -155,6 +155,14 @@ def build_agent(model: str) -> Agent[IncidentDeps, IncidentReport]:
     for tool in READING_TOOLS:
         agent.tool(tool)
 
+    @agent.instructions
+    def system_map(ctx: RunContext[IncidentDeps]) -> str:
+        # Class 2, always in context: the map of the exchange (components, their instances, the links between
+        # them). It is small (~120 tokens) and every incident needs it. Without it the v1 runs guessed: check_link
+        # on links that do not exist, read_metrics on an instance name. Built from the simulator's state, so it
+        # always matches the scenario. Names only: link and instance health stay behind tools, the agent must look.
+        return describe_system(ctx.deps.tools.sim.state)
+
     @agent.output_validator
     def resolved_needs_healthy_metrics(ctx: RunContext[IncidentDeps], report: IncidentReport) -> IncidentReport:
         # Class 1, accepting the result: the instructions ask for the same rule, but the harness enforces it.
@@ -169,6 +177,18 @@ def build_agent(model: str) -> Agent[IncidentDeps, IncidentReport]:
         return report
 
     return agent
+
+
+def describe_system(state: Any) -> str:
+    """The exchange's components, instances and links, as a few lines of text for the instructions."""
+    lines = ["System map (names only; check health with the tools):"]
+    for name, component in state.components.items():
+        instances = ", ".join(instance.instance_id for instance in component.instances)
+        lines.append(f"- {name}: instances {instances}")
+    links = ", ".join(f"{source} -> {target}" for source, target in state.links)
+    lines.append(f"Links (source -> target, for check_link): {links}")
+    lines.append("read_metrics and read_logs take a component name, not an instance name.")
+    return "\n".join(lines)
 
 
 def build_prompt(brief: dict[str, Any]) -> str:
