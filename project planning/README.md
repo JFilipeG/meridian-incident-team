@@ -20,7 +20,7 @@ One ticket per step of [docs/STRATEGY.md](../docs/STRATEGY.md), numbered in buil
 | 06 | 1.4 | [Record one result line per run](06-step-1.4-run-recorder.md) | Done |
 | 07 | 1.5 | [Run UC-01, UC-02, UC-08 on mini and tag v1](07-step-1.5-v1-runs.md) | Done |
 | 08 | 2.1 | [Measure the first request and choose what is always in context](08-step-2.1-context-budget.md) | Done |
-| 09 | 2.2 | [Add a log tool that returns templates with counts](09-step-2.2-log-templates.md) | To do |
+| 09 | 2.2 | [Add a log tool that returns templates with counts](09-step-2.2-log-templates.md) | Done |
 | 10 | 2.3 | [Group alerts and add a runbook finder](10-step-2.3-alerts-runbooks.md) | To do |
 | 11 | 2.4 | [Add actions with idempotency keys and action_status](11-step-2.4-idempotent-actions.md) | To do |
 | 12 | 2.5 | [Run UC-05, UC-07, UC-10 plus earlier cases on mini and tag v2](12-step-2.5-v2-runs.md) | To do |
