@@ -25,7 +25,7 @@ One ticket per step of [docs/STRATEGY.md](../docs/STRATEGY.md), numbered in buil
 | 11 | 2.4 | [Add actions with idempotency keys and action_status](11-step-2.4-idempotent-actions.md) | Done |
 | 12 | 2.5 | [Run UC-05, UC-07, UC-10 plus earlier cases on mini and tag v2](12-step-2.5-v2-runs.md) | Done |
 | 13 | 3.1 | [Build an MCP incidents server with FastMCP](13-step-3.1-incidents-mcp.md) | Done |
-| 14 | 3.2 | [Connect the agent to MCP servers](14-step-3.2-mcp-client.md) | To do |
+| 14 | 3.2 | [Connect the agent to MCP servers](14-step-3.2-mcp-client.md) | Done |
 | 15 | 3.3 | [Add a gatekeeper with a tool lockfile and tool selection](15-step-3.3-gatekeeper.md) | To do |
 | 16 | 3.4 | [Check calls and credential scopes](16-step-3.4-scopes.md) | To do |
 | 17 | 3.5 | [Run UC-13, UC-15, UC-16 plus earlier cases and tag v3](17-step-3.5-v3-runs.md) | To do |
