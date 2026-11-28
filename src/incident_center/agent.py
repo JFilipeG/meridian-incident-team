@@ -1,6 +1,6 @@
 """The single incident agent. Step 1.1: one tool (read_metrics) and a typed report. Step 1.2: the reading tools.
 Step 1.3: a code check on "resolved" (checks.py). Step 2.1: the system map in the instructions.
-Step 2.2: logs as templates with counts (logs.py), not raw lines.
+Step 2.2: logs as templates with counts (logs.py), not raw lines. Step 2.3: grouped alerts, runbook finder.
 
 Class 1: an agent = model + harness + runtime.
   - Model: chosen in configs/models.yaml (see config.py). The agent code never names a model.
@@ -17,10 +17,12 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field, model_validator
 from pydantic_ai import Agent, ModelRetry, RunContext
 
-from meridian.tools import MeridianTools
+from meridian.tools import MeridianTools, load_runbooks
 
+from incident_center.alerts import group_alerts
 from incident_center.checks import check_resolved
 from incident_center.logs import lines_of_template, summarize
+from incident_center.runbooks import find_runbook as choose_runbook
 
 # Instructions say how to work, not what the answer is (the scenario's cause is never in the prompt).
 # Class 2, what always enters the context: only what every incident needs. Step 2.1 measured the first request on
@@ -28,7 +30,8 @@ from incident_center.logs import lines_of_template, summarize
 INSTRUCTIONS = """\
 You are the first-line incident agent for the Meridian Exchange.
 Investigate the incident with the tools you have: start from the alert, then metrics (per instance to find which
-instance is affected), then logs, links between components and recent changes to find the cause.
+instance is affected), then logs, links between components and recent changes to find the cause. Read the runbook
+for the affected component and symptom (find_runbook) before deciding what to do.
 Base every statement on tool results and cite their source_ref (or alert/change ids) as evidence.
 You cannot act on the system yet. Report resolved only if your latest read_metrics of the component shows latency
 below 20 ms and error rate below 1% in its last 3 readings; otherwise report unresolved.
@@ -98,15 +101,21 @@ def read_alert(ctx: RunContext[IncidentDeps], alert_id: str) -> dict[str, Any]:
     return ctx.deps.tools.read_alert(alert_id)
 
 
-def list_alerts(ctx: RunContext[IncidentDeps], state: str = "open", component: str | None = None, limit: int = 20) -> dict[str, Any]:
-    """List alerts, newest last. state: open, resolved or all. Filter by component to keep the list short.
+def list_alerts(ctx: RunContext[IncidentDeps], state: str = "open", component: str | None = None) -> dict[str, Any]:
+    """Alerts grouped: one line per rule + component + instance + state, with a count, first and last time fired,
+    and the first and last alert id (for read_alert). Rare groups first. state: open, resolved or all.
 
-    Use it to see whether other components are alerting too (a sign the cause is upstream or shared).
+    Use it to see what else is alerting: a single alert next to hundreds of duplicates is often the clue.
     """
-    return ctx.deps.tools.list_alerts(state, component, limit)
+    # Class 2, distractors (alerts.py): duplicates are counted, not listed. The full list is still fetched through
+    # the simulator (traced, one tick); only its shape changes.
+    result = ctx.deps.tools.list_alerts(state, component, limit=100_000)
+    if "error" in result:  # backend down or call failed in this scenario: pass the error on, do not crash
+        return result
+    return {"state": state, "component": component, **group_alerts(result["alerts"])}
 
 
-def _unknown_component(ctx: RunContext[IncidentDeps], component: str) -> dict[str, Any] | None:
+def _unknown_component(ctx: RunContext[IncidentDeps], component: str, tool: str = "read_logs") -> dict[str, Any] | None:
     """An error for a name that is not a component, or None. An instance name gets a pointer to its component.
 
     The simulator's log filter treats any unknown name as "no lines": in v1, read_logs("order-gateway-2") returned
@@ -119,14 +128,14 @@ def _unknown_component(ctx: RunContext[IncidentDeps], component: str) -> dict[st
         return None
     owner = next((name for name, comp in components.items() if any(i.instance_id == component for i in comp.instances)), None)
     if owner:
-        message = f"{component} is an instance of {owner}; use component={owner!r} (each template lists its instances)"
+        message = f"{component} is an instance of {owner}; use component={owner!r} (tools take component names)"
     else:
         message = f"Unknown component: {component}. Components: {', '.join(components)}"
 
     def fail() -> None:
         raise KeyError(message)  # the simulator turns a KeyError into {"error": message}
 
-    return ctx.deps.tools.record_call("read_logs", {"component": component}, fail)
+    return ctx.deps.tools.record_call(tool, {"component": component}, fail)
 
 
 def summarize_logs(
@@ -147,6 +156,25 @@ def summarize_logs(
     if "error" in result:
         return result
     return {"component": component, **summarize(result["lines"])}
+
+
+def find_runbook(ctx: RunContext[IncidentDeps], component: str, symptom: str) -> dict[str, Any]:
+    """The runbook that applies to a component at the version it is running now, for a symptom (one word or two:
+    latency, delays, connections...). Returns that one runbook's procedure, or none with the runbook names that exist
+    for the component.
+
+    Use it once you know which component is affected, before deciding what to do.
+    """
+    # Class 2, a growing catalog (runbooks.py): one runbook or none, chosen in code from the running version, never
+    # the whole library. Recorded as its own traced call, so it shows in the trace and costs a tick.
+    if error := _unknown_component(ctx, component, tool="find_runbook"):
+        return error
+    version = ctx.deps.tools.sim.state.component(component).version
+    return ctx.deps.tools.record_call(
+        "find_runbook",
+        {"component": component, "symptom": symptom},
+        lambda: choose_runbook(load_runbooks(), component, version, symptom),
+    )
 
 
 def read_log_lines(ctx: RunContext[IncidentDeps], component: str, template_id: str, limit: int = 10) -> dict[str, Any]:
@@ -183,7 +211,7 @@ def recent_changes(ctx: RunContext[IncidentDeps], component: str | None = None, 
     return ctx.deps.tools.recent_changes(component, limit)
 
 
-READING_TOOLS = [read_metrics, read_alert, list_alerts, summarize_logs, read_log_lines, check_link, recent_changes]
+READING_TOOLS = [read_metrics, read_alert, list_alerts, summarize_logs, read_log_lines, check_link, recent_changes, find_runbook]
 
 
 def build_agent(model: str) -> Agent[IncidentDeps, IncidentReport]:
