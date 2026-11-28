@@ -1,13 +1,15 @@
 """Command line: `uv run incident-center run --scenario <file> [--model M]`.
 
 Step 1.1 prints the report and the tool trace. Step 1.2 also saves a readable trace to results/traces/.
-The run recorder (step 1.4) adds one metrics line per run.
+Step 1.4 records one line per run in results/runs.jsonl (recorder.py); `--kind` marks dev or experiment runs.
 """
 
 from __future__ import annotations
 
 import argparse
 import os
+import time
+import traceback
 
 from dotenv import load_dotenv
 
@@ -17,14 +19,15 @@ os.environ.setdefault("PYDANTIC_AI_NO_BANNER", "1")
 from pydantic_ai import capture_run_messages  # noqa: E402
 from pydantic_ai.exceptions import ModelAPIError, UnexpectedModelBehavior  # noqa: E402
 
-from incident_center.agent import IncidentDeps, build_agent, build_prompt  # noqa: E402
+from incident_center.agent import INSTRUCTIONS, IncidentDeps, IncidentReport, build_agent, build_prompt  # noqa: E402
 from incident_center.config import resolve_model  # noqa: E402
-from incident_center.trace import save_trace  # noqa: E402
+from incident_center.recorder import append_run, build_record  # noqa: E402
+from incident_center.trace import new_run_id, save_trace  # noqa: E402
 from meridian.simulator import Simulator  # noqa: E402
 from meridian.tools import MeridianTools  # noqa: E402
 
 
-def run(scenario: str, tier: str | None) -> int:
+def run(scenario: str, tier: str | None, kind: str = "dev") -> int:
     load_dotenv()
     if not os.getenv("OPENAI_API_KEY"):
         print("OPENAI_API_KEY is missing. Copy .env.example to .env and set it.")
@@ -41,32 +44,63 @@ def run(scenario: str, tier: str | None) -> int:
     _, _, component = str(sim.scenario.incident.get("alert", "")).partition("/")
     deps = IncidentDeps(tools=MeridianTools(sim), component=component or None)
     brief = sim.incident_brief()
-    print(f"{sim.scenario.scenario_id} | {model}")
+    case = sim.scenario.scenario_id
+    run_id = new_run_id(f"{case}-{tier or 'default'}")
+    print(f"{case} | {model} | {kind} | run {run_id}")
     print(f"prompt: {build_prompt(brief)}\n")
 
     # capture_run_messages keeps the conversation even when the run raises, so a failed run still has a trace
-    # (a failure is exactly when you most need to read what happened).
+    # and a results line (a failure is exactly when you most need to read what happened).
+    start_tick = sim.state.tick
+    started = time.perf_counter()
     with capture_run_messages() as messages:
-        code = _run_agent(model, brief, deps)
-    title = f"{sim.scenario.scenario_id} on {model}"
-    path = save_trace(messages, f"{sim.scenario.scenario_id}-{tier or 'default'}", title)
-    print(f"\ntrace saved: {path.relative_to(path.parents[2])}")
+        code, outcome, error, report = _run_agent(model, brief, deps)
+    latency_s = time.perf_counter() - started  # wall-clock time of the agent run only (not saving or scoring)
+
+    trace_path = save_trace(messages, run_id, f"{case} on {model}")
+    record = build_record(
+        run_id=run_id,
+        kind=kind,
+        configuration="single",  # one agent; class 7 adds C1-C6
+        models={"incident": model},
+        instructions=INSTRUCTIONS,
+        scenario_file=scenario,
+        sim=sim,
+        start_tick=start_tick,
+        outcome=outcome,
+        error=error,
+        report=report,
+        messages=messages,
+        trace=deps.tools.trace,
+        latency_s=latency_s,
+        trace_path=trace_path,
+    )
+    runs_file = append_run(record)
+    verdict = {True: "PASS", False: "FAIL", None: "not judged"}[record["passed"]]
+    print(f"\n{verdict}" + (f": {record['first_failed_check']}" if record["first_failed_check"] else ""))
+    print(f"trace saved: {record['trace']}")
+    print(f"run recorded: {runs_file.relative_to(runs_file.parents[1])} (run {record['run_number']}, cost ${record['cost_usd']})")
     return code
 
 
-def _run_agent(model: str, brief: dict, deps: IncidentDeps) -> int:
+def _run_agent(model: str, brief: dict, deps: IncidentDeps) -> tuple[int, str, str | None, IncidentReport | None]:
+    """Run the agent once. Returns (exit code, outcome, error message, report). Never raises: every way a run can
+    end becomes an outcome, so the caller can always save its trace and its results line."""
     try:
         result = build_agent(model).run_sync(build_prompt(brief), deps=deps)
     except UnexpectedModelBehavior as error:
         # The model failed to produce a valid IncidentReport within its retries. Fail loudly with the reason
         # rather than returning a half-filled report: a missing answer is safer than a wrong one.
         print(f"FAILED: no valid report: {error}")
-        return 1
+        return 1, "no_valid_report", str(error), None
     except ModelAPIError as error:
         # The model service itself failed (expired key, rate limit, outage...). This is a service failure, not a
         # wrong answer: report it as such so it is never counted as the agent getting the incident wrong.
         print(f"FAILED: model service error ({type(error).__name__}): {error.message}")
-        return 3
+        return 3, "service_error", f"{type(error).__name__}: {error.message}", None
+    except Exception as error:  # noqa: BLE001 - a bug in our harness or tools; record it, then show the traceback
+        traceback.print_exc()
+        return 4, "harness_error", f"{type(error).__name__}: {error}", None
     finally:
         # The trace is the simulator's record of every tool call: what the model did, not what it says it did.
         for call in deps.tools.trace:
@@ -76,7 +110,7 @@ def _run_agent(model: str, brief: dict, deps: IncidentDeps) -> int:
     print(result.output.model_dump_json(indent=2))
     usage = result.usage
     print(f"\nmodel calls: {usage.requests} | tokens in/out: {usage.input_tokens}/{usage.output_tokens}")
-    return 0
+    return 0, "completed", None, result.output
 
 
 def main() -> None:
@@ -85,8 +119,14 @@ def main() -> None:
     run_parser = commands.add_parser("run", help="Run the agent on one scenario.")
     run_parser.add_argument("--scenario", required=True)
     run_parser.add_argument("--model", dest="tier", help="Model tier from configs/models.yaml: L, M or S")
+    run_parser.add_argument(
+        "--kind",
+        choices=["dev", "experiment"],
+        default="dev",
+        help="dev while building (default); experiment only for runs that count in the report",
+    )
     args = parser.parse_args()
-    raise SystemExit(run(args.scenario, args.tier))
+    raise SystemExit(run(args.scenario, args.tier, args.kind))
 
 
 if __name__ == "__main__":

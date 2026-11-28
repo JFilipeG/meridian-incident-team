@@ -17,7 +17,7 @@ One ticket per step of [docs/STRATEGY.md](../docs/STRATEGY.md), numbered in buil
 | 03 | 1.1 | [Build a first agent with read_metrics and a typed report](03-step-1.1-first-agent.md) | Done |
 | 04 | 1.2 | [Add the reading tools and read a trace of UC-01](04-step-1.2-reading-tools.md) | Done |
 | 05 | 1.3 | [Check in code that "resolved" needs healthy metrics](05-step-1.3-resolved-check.md) | Done |
-| 06 | 1.4 | [Record one result line per run](06-step-1.4-run-recorder.md) | To do |
+| 06 | 1.4 | [Record one result line per run](06-step-1.4-run-recorder.md) | Done |
 | 07 | 1.5 | [Run UC-01, UC-02, UC-08 on mini and tag v1](07-step-1.5-v1-runs.md) | To do |
 | 08 | 2.1 | [Measure the first request and choose what is always in context](08-step-2.1-context-budget.md) | To do |
 | 09 | 2.2 | [Add a log tool that returns templates with counts](09-step-2.2-log-templates.md) | To do |

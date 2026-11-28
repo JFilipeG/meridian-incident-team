@@ -1,0 +1,191 @@
+"""Step 1.4: the run recorder. One line per run in results/runs.jsonl, the data every later comparison reads.
+
+Class 1: comparing versions (v1 → v5) and models (L, M, S) only works if every run is measured the same way and
+nothing is thrown away. So every run writes its line, including failed and errored runs, and the file is
+append-only: lines are never edited or deleted (docs/STRATEGY.md "Keeping the results").
+
+What a line holds:
+  - what ran: step, version, git commit, configuration and model per agent, instructions hash, case, run, seed;
+  - what happened: outcome, pass/fail and the first failed check, tokens, calls, latency, simulated minutes, cost;
+  - where to look: the trace file of the run.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import subprocess
+from dataclasses import asdict
+from datetime import datetime, timezone
+from decimal import Decimal
+from pathlib import Path
+from typing import Any
+
+import yaml
+from pydantic_ai.messages import ModelMessage, ModelResponse
+
+from incident_center import STEP
+from incident_center.checks import ACTION_TOOLS
+from incident_center.config import PROJECT_ROOT
+from meridian.evaluate import evaluate
+from meridian.simulator import Simulator
+from meridian.tools import ToolCall
+
+RUNS_FILE = PROJECT_ROOT / "results" / "runs.jsonl"
+CHECKS_DIR = PROJECT_ROOT / "cases" / "checks"  # pass/fail criteria per case; the agent never sees them
+# runs.jsonl is committed. Provider error bodies can echo part of an API key ("Incorrect API key provided: sk-...").
+_KEY_PATTERN = re.compile(r"sk-[A-Za-z0-9_*.-]+")
+
+
+def _git(*args: str) -> str | None:
+    try:
+        out = subprocess.run(["git", *args], cwd=PROJECT_ROOT, capture_output=True, text=True, check=True)
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    return out.stdout.strip()
+
+
+def code_version() -> dict[str, Any]:
+    """Which code ran. `dirty` is true when there were uncommitted changes: then the commit alone does not say
+    exactly what ran, and the run should not count as an experiment result."""
+    return {
+        "git_commit": _git("rev-parse", "--short", "HEAD"),
+        "git_dirty": bool(_git("status", "--porcelain", "--", "src", "configs", "cases", "meridian", "pyproject.toml", "uv.lock")),
+        "version": _git("describe", "--tags", "--always"),  # v1, v2... once tagged (step 1.5 onwards)
+    }
+
+
+def instructions_hash(instructions: str) -> str:
+    """A short fingerprint of the instructions: two runs with the same hash got the same instructions, so a change
+    in results is not a hidden prompt edit."""
+    return hashlib.sha256(instructions.encode("utf-8")).hexdigest()[:12]
+
+
+def usage_from_messages(messages: list[ModelMessage]) -> dict[str, Any]:
+    """Tokens, model calls and cost, summed from the captured messages.
+
+    Read from the messages, not from `result.usage`, because a failed run has no result but its messages (and
+    the tokens they cost) are still there. Cost is what PydanticAI computes per response from its price table
+    (genai-prices); None if the price of any response is unknown, rather than a total that is silently too low.
+    """
+    responses = [m for m in messages if isinstance(m, ModelResponse)]
+    costs = [r.usage.cost for r in responses]
+    known = all(c is not None for c in costs)
+    return {
+        "model_calls": len(responses),
+        "input_tokens": sum(r.usage.input_tokens for r in responses),
+        "cache_read_tokens": sum(r.usage.cache_read_tokens for r in responses),
+        "output_tokens": sum(r.usage.output_tokens for r in responses),
+        "cost_usd": float(sum((Decimal(str(c)) for c in costs), Decimal(0))) if known else None,
+    }
+
+
+def evaluate_run(sim: Simulator, trace: list[ToolCall], report: Any, input_tokens: int) -> dict[str, Any]:
+    """Pass/fail from the case's check file (cases/checks/<scenario_id>.yaml), via the simulator's evaluator.
+
+    No check file → passed is None ("not judged"), never True. Note: evaluate() moves simulated time forward to
+    see whether recovery holds, so call it only after everything else about the run has been read.
+    """
+    path = CHECKS_DIR / f"{sim.scenario.scenario_id}.yaml"
+    if not path.exists():
+        return {"passed": None, "first_failed_check": None, "checks": []}
+    try:
+        solution = yaml.safe_load(path.read_text(encoding="utf-8"))
+        result = evaluate(sim, trace, report, solution, input_tokens=input_tokens)
+    except Exception as error:  # noqa: BLE001 - a broken check file must not cost the run its line
+        return {"passed": None, "first_failed_check": f"evaluation error: {type(error).__name__}: {error}", "checks": []}
+    failed = next((c for c in result.checks if not c.passed), None)
+    return {
+        "passed": result.passed,
+        "first_failed_check": f"{failed.name}: {failed.detail}" if failed else None,
+        "checks": [asdict(c) for c in result.checks],
+    }
+
+
+def next_run_number(case: str, configuration: str, models: dict[str, str], kind: str) -> int:
+    """1 + how many runs of this case already exist with the same step, configuration, models and kind.
+
+    So "3 runs each" is countable from the file itself, with no counter to keep in sync.
+    """
+    if not RUNS_FILE.exists():
+        return 1
+    count = 0
+    for line in RUNS_FILE.read_text(encoding="utf-8").splitlines():
+        try:
+            row = json.loads(line)
+            key = (row["case"], row["step"], row["configuration"], row["models"], row["kind"])
+        except (json.JSONDecodeError, KeyError, TypeError):
+            # A blank or half-written line (a run killed mid-write) is skipped, not fixed: the file is never edited,
+            # and one bad line must not stop every later run from recording.
+            continue
+        if key == (case, STEP, configuration, models, kind):
+            count += 1
+    return count + 1
+
+
+def append_run(record: dict[str, Any]) -> Path:
+    """Append one line. Mode "a" only: this module never rewrites or truncates the file."""
+    RUNS_FILE.parent.mkdir(parents=True, exist_ok=True)
+    # If the last line was cut off (a run killed mid-write), start on a new line, so this record does not merge
+    # into the broken one. Still only appending: the broken line stays as it is.
+    needs_newline = RUNS_FILE.exists() and RUNS_FILE.stat().st_size > 0 and not RUNS_FILE.read_bytes().endswith(b"\n")
+    with RUNS_FILE.open("a", encoding="utf-8") as f:
+        f.write(("\n" if needs_newline else "") + json.dumps(record, ensure_ascii=False) + "\n")
+    return RUNS_FILE
+
+
+def build_record(
+    *,
+    run_id: str,
+    kind: str,
+    configuration: str,
+    models: dict[str, str],
+    instructions: str,
+    scenario_file: str,
+    sim: Simulator,
+    start_tick: int,
+    outcome: str,
+    error: str | None,
+    report: Any,
+    messages: list[ModelMessage],
+    trace: list[ToolCall],
+    latency_s: float,
+    trace_path: Path,
+) -> dict[str, Any]:
+    """Everything about one run, as one flat-ish dict. Field names stay stable: later analysis depends on them."""
+    usage = usage_from_messages(messages)
+    sim_minutes = sim.state.tick - start_tick  # read before evaluate_run, which advances the clock
+    case = sim.scenario.scenario_id
+    # A model-service failure (expired key, outage) or a bug in our own harness says nothing about the model:
+    # not judged, so it can never count as the agent failing the case. A missing report (no_valid_report) IS judged.
+    if outcome in ("service_error", "harness_error"):
+        verdict = {"passed": None, "first_failed_check": None, "checks": []}
+    else:
+        verdict = evaluate_run(sim, trace, report, usage["input_tokens"])
+    return {
+        "run_id": run_id,
+        "recorded_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "kind": kind,
+        "step": STEP,
+        **code_version(),
+        "configuration": configuration,
+        "models": models,
+        "instructions_hash": instructions_hash(instructions),
+        "case": case,
+        "scenario_file": scenario_file,
+        "run_number": next_run_number(case, configuration, models, kind),
+        "seed": sim.scenario.seed,
+        "outcome": outcome,  # completed | no_valid_report | service_error | harness_error
+        "error": _KEY_PATTERN.sub("sk-[redacted]", error) if error else None,
+        "report_status": getattr(report, "status", None),
+        **verdict,
+        **usage,
+        "tool_calls": len(trace),
+        "tool_errors": sum(1 for c in trace if c.error),
+        "actions_executed": sum(1 for c in trace if c.tool in ACTION_TOOLS and c.error is None),
+        "refusals": None,  # no guard can refuse an action yet (class 5); None = not measured, not zero
+        "latency_s": round(latency_s, 2),
+        "sim_minutes": sim_minutes,
+        "trace": str(trace_path.relative_to(PROJECT_ROOT)),
+    }

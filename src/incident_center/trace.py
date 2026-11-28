@@ -6,8 +6,8 @@ Typical things to look for: a tool never called, a wrong argument, an error the 
 no tool result supports.
 
 Two files per run in results/traces/:
-  - <name>.md   readable: one numbered step per model response, with its tool calls and their results;
-  - <name>.json the raw PydanticAI messages, so any run can be re-read or re-analysed later (step 1.4 builds on it).
+  - <run_id>.md   readable: one numbered step per model response, with its tool calls and their results;
+  - <run_id>.json the raw PydanticAI messages, so any run can be re-read or re-analysed later (step 1.4 builds on it).
 """
 
 from __future__ import annotations
@@ -77,15 +77,19 @@ def render_trace(messages: list[ModelMessage], title: str) -> str:
     return "\n".join(lines)
 
 
-def save_trace(messages: list[ModelMessage], name: str, title: str) -> Path:
-    """Write <name>.md and <name>.json to results/traces/ and return the .md path.
+def new_run_id(name: str) -> str:
+    """A unique id for one run: <YYYYmmdd-HHMMSS>-<name>-<random6>. Names its trace files and its runs.jsonl line.
 
-    Never overwrites: names carry a timestamp and a random suffix, so two runs in the same second stay apart
+    Never reused: the timestamp orders runs, the random suffix keeps two runs in the same second apart
     (every run is kept; docs/STRATEGY.md "Keeping the results").
     """
+    return f"{datetime.now().strftime('%Y%m%d-%H%M%S')}-{name}-{uuid4().hex[:6]}"
+
+
+def save_trace(messages: list[ModelMessage], run_id: str, title: str) -> Path:
+    """Write <run_id>.md and <run_id>.json to results/traces/ and return the .json path (the one runs.jsonl cites)."""
     TRACES_DIR.mkdir(parents=True, exist_ok=True)
-    stamped = f"{datetime.now().strftime('%Y%m%d-%H%M%S')}-{name}-{uuid4().hex[:6]}"
-    (TRACES_DIR / f"{stamped}.json").write_bytes(ModelMessagesTypeAdapter.dump_json(messages, indent=2))
-    path = TRACES_DIR / f"{stamped}.md"
-    path.write_text(render_trace(messages, title), encoding="utf-8")
+    (TRACES_DIR / f"{run_id}.md").write_text(render_trace(messages, title), encoding="utf-8")
+    path = TRACES_DIR / f"{run_id}.json"
+    path.write_bytes(ModelMessagesTypeAdapter.dump_json(messages, indent=2))
     return path
