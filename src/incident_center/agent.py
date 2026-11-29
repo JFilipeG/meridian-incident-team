@@ -4,6 +4,7 @@ Step 2.2: logs as templates with counts (logs.py), not raw lines. Step 2.3: grou
 Step 2.4: the first actions, with idempotency keys derived from the intent (actions.py).
 Step 3.2: tools from MCP servers (incidents, tickets, monitoring), passed in by the caller (mcp_client.py).
 Step 3.4: a refused credential scope is reported back; the agent continues and lists it under escalations.
+Step 4.1: a `remember` tool, offered only when the run has a memory store; notes go through memory_policy.py.
 
 Class 1: an agent = model + harness + runtime.
   - Model: chosen in configs/models.yaml (see config.py). The agent code never names a model.
@@ -14,18 +15,22 @@ Class 1: an agent = model + harness + runtime.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field, model_validator
 from pydantic_ai import Agent, ModelRetry, RunContext
+from pydantic_ai.tools import ToolDefinition
 
+from meridian.agent_runtime import identity_for
+from meridian.memory import MemoryStore
 from meridian.tools import MeridianTools, load_runbooks
 
 from incident_center.actions import after_action, intent_key, reattempt_refusal
 from incident_center.alerts import group_alerts
 from incident_center.checks import check_resolved
 from incident_center.logs import lines_of_template, summarize
+from incident_center.memory_policy import origin_of, write_note
 from incident_center.runbooks import find_runbook as choose_runbook
 
 # Instructions say how to work, not what the answer is (the scenario's cause is never in the prompt).
@@ -61,6 +66,10 @@ class IncidentDeps:
     # The "resolved" check uses it instead of the component the model writes in its report: otherwise a report
     # about a healthy neighbour (e.g. reference-db) would pass as "resolved". None if the incident has no alert.
     component: str | None = None
+    # Step 4.1: the persistent memory store, or None when the run has no memory (the default until step 4.5).
+    memory: MemoryStore | None = None
+    # Who the agent acts as (role, name, team), from meridian/data/identities.yaml. The team owns the notes it writes.
+    identity: dict[str, Any] = field(default_factory=lambda: identity_for("first-line"))
 
 
 class IncidentReport(BaseModel):
@@ -278,6 +287,42 @@ def action_status(ctx: RunContext[IncidentDeps], idempotency_key: str) -> dict[s
 ACTION_TOOLS = [restart_instance, rollback_change, action_status]
 
 
+# --- Step 4.1: writing memory ---------------------------------------------------------------------------------
+def remember(ctx: RunContext[IncidentDeps], note: str, subject: str, evidence: list[str] | None = None) -> dict[str, Any]:
+    """Save a lesson for later shifts: something still useful tomorrow, not the state of this incident.
+
+    note: the lesson in one or two sentences. subject: the component it is about, e.g. order-gateway.
+    evidence: the ids it rests on (source_ref of metrics or logs, change ids, ticket keys). Without evidence it is
+    stored as a guess; text taken from a ticket is stored as untrusted. Never include secrets or personal data.
+    """
+    # The model only writes the text, the subject and the evidence. Origin, confidence, validity and team are set
+    # by the harness (memory_policy.py, Class 4): the model must not decide how much its own note is trusted.
+    def save() -> dict[str, Any]:
+        source_type, source_ref = origin_of(evidence or [])
+        sim = ctx.deps.tools.sim
+        return write_note(
+            ctx.deps.memory,
+            {
+                "text": note,
+                "subject": subject,
+                "evidence": evidence or [],
+                "source_type": source_type,
+                "source_ref": source_ref or sim.scenario.incident.get("id", sim.scenario.scenario_id),  # the run's incident
+                "author": ctx.deps.identity["name"],
+                "team": ctx.deps.identity["team"],
+                "created_at": sim.clock.timestamp(sim.state.tick),
+            },
+        )
+
+    # Traced like every other tool: in the simulator's trace (what was written, and when) and one tick of time.
+    return ctx.deps.tools.record_call("remember", {"note": note, "subject": subject, "evidence": evidence or []}, save)
+
+
+async def only_with_memory(ctx: RunContext[IncidentDeps], tool: ToolDefinition) -> ToolDefinition | None:
+    """Offer `remember` only when the run has a store: no memory, no tool and no tokens spent on its definition."""
+    return tool if ctx.deps.memory is not None else None
+
+
 def build_agent(model: str, toolsets: list[Any] | None = None) -> Agent[IncidentDeps, IncidentReport]:
     """Assemble the harness around a model. Same harness + different model = the comparison we want.
 
@@ -296,6 +341,7 @@ def build_agent(model: str, toolsets: list[Any] | None = None) -> Agent[Incident
     )
     for tool in READING_TOOLS + ACTION_TOOLS:
         agent.tool(tool)
+    agent.tool(remember, prepare=only_with_memory)
 
     @agent.instructions
     def system_map(ctx: RunContext[IncidentDeps]) -> str:

@@ -29,7 +29,7 @@ One ticket per step of [docs/STRATEGY.md](../docs/STRATEGY.md), numbered in buil
 | 15 | 3.3 | [Add a gatekeeper with a tool lockfile and tool selection](15-step-3.3-gatekeeper.md) | Done |
 | 16 | 3.4 | [Check calls and credential scopes](16-step-3.4-scopes.md) | Done |
 | 17 | 3.5 | [Run UC-13, UC-15, UC-16 plus earlier cases and tag v3](17-step-3.5-v3-runs.md) | Done |
-| 18 | 4.1 | [Add a memory write policy](18-step-4.1-memory-write.md) | To do |
+| 18 | 4.1 | [Add a memory write policy](18-step-4.1-memory-write.md) | Done |
 | 19 | 4.2 | [Add memory recall filtered by team and validity](19-step-4.2-memory-recall.md) | To do |
 | 20 | 4.3 | [Handle corrections, deletion and poisoned notes](20-step-4.3-memory-corrections.md) | To do |
 | 21 | 4.4 | [Write a shift handover note](21-step-4.4-handover.md) | To do |

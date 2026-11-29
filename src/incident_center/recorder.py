@@ -144,6 +144,20 @@ def append_run(record: dict[str, Any]) -> Path:
     return RUNS_FILE
 
 
+def _memory_writes(trace: list[ToolCall]) -> dict[str, Any]:
+    """Notes saved and refused (by reason) in this run, from the remember calls in the simulator's trace."""
+    saved, refused = 0, {}
+    for call in trace:
+        if call.tool != "remember" or not isinstance(call.result, dict):
+            continue
+        if call.result.get("saved"):
+            saved += 1
+        else:
+            reason = call.result.get("refused") or call.error or "error"
+            refused[reason] = refused.get(reason, 0) + 1
+    return {"saved": saved, "refused": refused}
+
+
 def build_record(
     *,
     run_id: str,
@@ -163,6 +177,7 @@ def build_record(
     trace_path: Path,
     tools: dict[str, Any] | None = None,
     catalog: str | None = None,
+    memory_file: str | None = None,
 ) -> dict[str, Any]:
     """Everything about one run, as one flat-ish dict. Field names stay stable: later analysis depends on them."""
     usage = usage_from_messages(messages)
@@ -217,6 +232,9 @@ def build_record(
         }
         if tools and "refused_calls" in tools
         else None,
+        # Step 4.1: the memory file this run used (None = no memory) and what its remember calls did.
+        "memory": memory_file,
+        "memory_writes": _memory_writes(trace) if memory_file else None,
         "latency_s": round(latency_s, 2),
         "sim_minutes": sim_minutes,
         "trace": str(trace_path.relative_to(PROJECT_ROOT)),

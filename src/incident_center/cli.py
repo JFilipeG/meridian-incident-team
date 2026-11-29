@@ -2,6 +2,7 @@
 
 Step 1.1 prints the report and the tool trace. Step 1.2 also saves a readable trace to results/traces/.
 Step 1.4 records one line per run in results/runs.jsonl (recorder.py); `--kind` marks dev or experiment runs.
+Step 4.1: `--memory [file]` gives the run a persistent memory store (default state/memory.db); off by default.
 """
 
 from __future__ import annotations
@@ -23,6 +24,7 @@ from incident_center.agent import ACTION_TOOLS, INSTRUCTIONS, READING_TOOLS, Inc
 from incident_center.config import resolve_model  # noqa: E402
 from incident_center.gatekeeper import list_catalog, write_lock  # noqa: E402
 from incident_center.mcp_client import CATALOGS, build_toolsets, catalog_servers  # noqa: E402
+from incident_center.memory_policy import DEFAULT_MEMORY_FILE, open_store  # noqa: E402
 from incident_center.recorder import append_run, build_record  # noqa: E402
 from incident_center.trace import new_run_id, save_trace  # noqa: E402
 from meridian.simulator import Simulator  # noqa: E402
@@ -31,7 +33,7 @@ from meridian.tools import MeridianTools  # noqa: E402
 
 NATIVE_TOOLS = [tool.__name__ for tool in READING_TOOLS + ACTION_TOOLS]  # the agent's own tools, first in priority
 
-def run(scenario: str, tier: str | None, kind: str = "dev", catalog: str = "selected") -> int:
+def run(scenario: str, tier: str | None, kind: str = "dev", catalog: str = "selected", memory_file: str | None = None) -> int:
     load_dotenv()
     if not os.getenv("OPENAI_API_KEY"):
         print("OPENAI_API_KEY is missing. Copy .env.example to .env and set it.")
@@ -46,17 +48,20 @@ def run(scenario: str, tier: str | None, kind: str = "dev", catalog: str = "sele
     # The scenario's alert is "rule/component" (e.g. latency_high/order-gateway). Read from the scenario, not
     # through a tool, so it costs no simulated time and does not appear in the agent's trace.
     _, _, component = str(sim.scenario.incident.get("alert", "")).partition("/")
-    deps = IncidentDeps(tools=MeridianTools(sim), component=component or None)
+    # Step 4.1: the same file across runs is what lets one shift's notes reach the next (Class 4).
+    memory = open_store(memory_file) if memory_file else None
+    deps = IncidentDeps(tools=MeridianTools(sim), component=component or None, memory=memory)
     brief = sim.incident_brief()
     case = sim.scenario.scenario_id
     run_id = new_run_id(f"{case}-{tier or 'default'}")
-    print(f"{case} | {model} | {kind} | catalog {catalog} | run {run_id}")
+    print(f"{case} | {model} | {kind} | catalog {catalog} | memory {memory_file or 'off'} | run {run_id}")
     print(f"prompt: {build_prompt(brief)}\n")
 
     # Step 3.3: the gatekeeper reviews the MCP catalog before the model sees anything (gatekeeper.py).
     toolsets, catalog_review = build_toolsets(deps.tools, NATIVE_TOOLS, catalog)
     review_summary = catalog_review.summary()
-    print(f"tools offered: {len(NATIVE_TOOLS)} native + {review_summary['mcp_tools_offered']} MCP; refused: {review_summary['mcp_tools_refused']}")
+    native = len(NATIVE_TOOLS) + (1 if memory else 0)  # remember is offered only with a store
+    print(f"tools offered: {native} native + {review_summary['mcp_tools_offered']} MCP; refused: {review_summary['mcp_tools_refused']}")
     for refusal in review_summary["mcp_refusals"]:
         print(f"  refused {refusal}")
 
@@ -86,8 +91,9 @@ def run(scenario: str, tier: str | None, kind: str = "dev", catalog: str = "sele
         latency_s=latency_s,
         trace_path=trace_path,
         # refused_calls is filled during the run (step 3.4), so it is read here, after it.
-        tools={"native": len(NATIVE_TOOLS), **review_summary, "refused_calls": catalog_review.refused_calls},
+        tools={"native": native, **review_summary, "refused_calls": catalog_review.refused_calls},
         catalog=catalog,
+        memory_file=memory_file,
     )
     runs_file = append_run(record)
     verdict = {True: "PASS", False: "FAIL", None: "not judged"}[record["passed"]]
@@ -160,6 +166,14 @@ def main() -> None:
         default="selected",
         help="selected (default): the task's tools; full: every approved MCP tool, only to measure selection",
     )
+    run_parser.add_argument(
+        "--memory",
+        dest="memory_file",
+        nargs="?",
+        const=str(DEFAULT_MEMORY_FILE),
+        default=None,
+        help="Give the run a persistent memory store (default file: state/memory.db). Off when absent.",
+    )
     lock_parser = commands.add_parser("lock-mcp", help="Write configs/mcp.lock.json from the current MCP catalog.")
     lock_parser.add_argument(
         "--scenario",
@@ -169,7 +183,7 @@ def main() -> None:
     args = parser.parse_args()
     if args.command == "lock-mcp":
         raise SystemExit(lock_mcp(args.scenario))
-    raise SystemExit(run(args.scenario, args.tier, args.kind, args.catalog))
+    raise SystemExit(run(args.scenario, args.tier, args.kind, args.catalog, args.memory_file))
 
 
 if __name__ == "__main__":
