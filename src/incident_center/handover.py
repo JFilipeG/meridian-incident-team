@@ -112,7 +112,13 @@ def write_handover(
     component = str(sim.scenario.incident.get("alert", "general/general")).partition("/")[2] or "general"
     now = sim.clock.timestamp(sim.state.tick)
     actions = [f"{e.action} {e.target} at {e.time} ({e.outcome})" for e in sim.executor.effects()]
-    reads = finished_reads(messages)
+    previous = find_handover(store, team=identity["team"], incident_id=incident_id, now=now)
+    # Carry over the previous handover's finished reads: this run skipped them because of it, so they are still
+    # finished. Without this a chain of shifts forgets every read done two shifts ago (seen in the v4.4 runs).
+    lines = [f"- {key} -> {finding}" for key, finding in (handover_findings(previous) if previous else {}).items()]
+    for tool, args, summary in finished_reads(messages):
+        if not any(line.startswith(f"- {read_key(tool, args)} -> ") for line in lines):
+            lines.append(f"- {read_key(tool, args)} -> {summary}")
     if report is not None:
         status = f"Status reported: {report.status}. Diagnosis (the model's): {report.diagnosis}"
         if report.escalations:
@@ -124,11 +130,10 @@ def write_handover(
             f"Handover {incident_id}, run {run_id}, written {now}. {status}",
             f"Actions applied: {'; '.join(actions) or 'none'}.",
             "Finished reads (do not repeat unless something changed):",
-            *[f"- {read_key(tool, args)} -> {summary}" for tool, args, summary in reads],
+            *lines,
             "Not carried over: metrics. Read them again; the state may have changed since.",
         ]
     )
-    previous = find_handover(store, team=identity["team"], incident_id=incident_id, now=now)
     return store.add(
         kind="shift_note",
         subject=component,
