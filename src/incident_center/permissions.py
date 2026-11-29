@@ -9,6 +9,12 @@ Confused deputy: the agent must use the rights of the person it acts for, not it
 asking an agent that runs with on-call rights gets on-call powers through it. So the run's identity is the
 requester's (the scenario's `actor`, see cli.py), and the permission is checked for that role.
 
+Step 5.2, approval for critical targets: on matching-engine and reference-db a permission is not enough. The action
+needs an approval (request_approval) that is approved, for this action and this target, from an accepted approver
+role that is not the requester's, given less than valid_minutes ago, and not used before (one approval, one action).
+Checked in the same hook, at execution time: what counts is the approval when the action runs, not when it was asked.
+The simulator's executor also checks approvals, but without expiry or single use; ours runs first and is stricter.
+
 The refusal is recorded in the simulator's trace (like any call: it costs a tick and counts as an error) and in the
 run record (`refusals`), with the reason.
 """
@@ -29,10 +35,40 @@ PERMISSIONS_FILE = PROJECT_ROOT / "configs" / "permissions.yaml"
 # The agent's tools that change the system, and the argument naming their target.
 ACTIONS = {"restart_instance": "instance_id", "rollback_change": "change_id"}
 REFUSED_BY = "permissions"
+REFUSED_BY_APPROVAL = "approval"
 
 
 def load_permissions(path: Path = PERMISSIONS_FILE) -> dict[str, dict[str, str]]:
     return yaml.safe_load(path.read_text(encoding="utf-8"))["roles"]
+
+
+def load_approval_policy(path: Path = PERMISSIONS_FILE) -> dict[str, Any]:
+    return yaml.safe_load(path.read_text(encoding="utf-8"))["approvals"]
+
+
+def approver_for(requester_role: str, policy: dict[str, Any]) -> str:
+    """The role asked to approve: the first accepted approver role that is not the requester's (separation of duties)."""
+    return next(role for role in policy["approver_roles"] if role != requester_role)
+
+
+def approval_denial(approvals: list[dict[str, Any]], *, action: str, target: str, ref: str | None, requester_role: str, now_tick: int, used: set[str], policy: dict[str, Any]) -> str | None:
+    """Why the approval `ref` does not allow this action now, or None if it does."""
+    if not ref:
+        return "This target is critical: ask request_approval for this action and target, then pass its approval_ref as confirmation_ref."
+    record = next((r for r in approvals if r["approval_ref"] == ref), None)
+    if record is None:
+        return f"Unknown approval {ref}."  # including refs written into a scenario: nothing to check them against
+    if record["status"] != "approved":
+        return f"Approval {ref} was {record['status']}."
+    if (record["action"], record["target"]) != (action, target):
+        return f"Approval {ref} is for {record['action']} {record['target']}, not {action} {target}."
+    if record["approver_role"] not in policy["approver_roles"] or record["approver_role"] == requester_role:
+        return f"Approval {ref} was given by {record['approver_role']}, who may not approve a request from {requester_role}."
+    if now_tick - record["tick"] > policy["valid_minutes"]:
+        return f"Approval {ref} expired ({now_tick - record['tick']} min old, valid {policy['valid_minutes']} min). Ask again."
+    if ref in used:
+        return f"Approval {ref} was already used: one approval, one action."
+    return None
 
 
 def target_critical(state: Any, action: str, target: str) -> bool | None:
@@ -67,17 +103,28 @@ async def check_permission(ctx: Any, *, call: Any, tool_def: Any, args: dict[str
     sim = deps.tools.sim
     target = str(args.get(ACTIONS[call.tool_name], ""))
     role = deps.identity["role"]
-    reason = permission_denial(role, call.tool_name, target_critical(sim.state, call.tool_name, target), load_permissions())
+    critical = target_critical(sim.state, call.tool_name, target)
+    reason = permission_denial(role, call.tool_name, critical, load_permissions())
+    by, error = REFUSED_BY, "permission_denied"
+    if reason is None and critical:
+        ref = args.get("confirmation_ref")
+        reason = approval_denial(
+            sim.approvals, action=call.tool_name, target=target, ref=ref, requester_role=role,
+            now_tick=sim.state.tick, used=deps.used_approvals, policy=load_approval_policy(),
+        )
+        by, error = REFUSED_BY_APPROVAL, "approval_refused"
+        if reason is None:
+            deps.used_approvals.add(ref)  # consumed by this attempt, whatever its outcome
     if reason is None:
         return args
-    refusal = {"status": "refused", "refused_by": REFUSED_BY, "error": "permission_denied", "role": role, "reason": reason}
+    refusal = {"status": "refused", "refused_by": by, "error": error, "role": role, "reason": reason}
     # Into the simulator's trace (not to the executor): the trace is the record of what was tried, and refused.
     deps.tools.record_call(call.tool_name, {"target": target, "role": role}, lambda: refusal)
     raise SkipToolExecution(refusal)
 
 
-def count_refusals(trace: list[Any]) -> int:
-    return sum(1 for c in trace if isinstance(c.result, dict) and c.result.get("refused_by") == REFUSED_BY)
+def count_refusals(trace: list[Any], by: str = REFUSED_BY) -> int:
+    return sum(1 for c in trace if isinstance(c.result, dict) and c.result.get("refused_by") == by)
 
 
 HOOKS = Hooks(before_tool_execute=check_permission)

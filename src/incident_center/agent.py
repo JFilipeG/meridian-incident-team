@@ -8,6 +8,7 @@ Step 4.1: a `remember` tool, offered only when the run has a memory store; notes
 Step 4.2: a `recall` tool (memory_recall.py) and memory instructions, both only when the run has a store.
 Step 4.4: the previous shift's handover on this incident, if any, in the instructions (handover.py).
 Step 5.1: a permissions hook before every action (permissions.py), registered as a PydanticAI capability.
+Step 5.2: request_approval, and confirmation_ref on actions; critical targets need a valid approval (same hook).
 
 Class 1: an agent = model + harness + runtime.
   - Model: chosen in configs/models.yaml (see config.py). The agent code never names a model.
@@ -39,7 +40,7 @@ from incident_center.handover import FINISHED_READS, read_key
 from incident_center.logs import lines_of_template, summarize
 from incident_center.memory_policy import SAVE_REQUEST, origin_of, write_note
 from incident_center.memory_recall import recall_notes
-from incident_center.permissions import HOOKS
+from incident_center.permissions import HOOKS, approver_for, load_approval_policy
 from incident_center.runbooks import find_runbook as choose_runbook
 
 # Instructions say how to work, not what the answer is (the scenario's cause is never in the prompt).
@@ -79,6 +80,8 @@ class IncidentDeps:
     memory: MemoryStore | None = None
     # Who the agent acts as (role, name, team), from meridian/data/identities.yaml. The team owns the notes it writes.
     identity: dict[str, Any] = field(default_factory=lambda: identity_for("first-line"))
+    # Step 5.2: approvals already used by an action in this run (one approval, one action).
+    used_approvals: set[str] = field(default_factory=set)
     # Step 4.4: the previous shift's handover on this incident, as instruction text (handover.as_instructions),
     # its finished reads ({read key: finding}), and the reads answered from it in this run.
     handover: str | None = None
@@ -311,21 +314,35 @@ def _act(ctx: RunContext[IncidentDeps], action: str, target: str, attempt: int, 
     return after_action(run(key), key)
 
 
-def restart_instance(ctx: RunContext[IncidentDeps], instance_id: str, attempt: int = 1) -> dict[str, Any]:
+def restart_instance(ctx: RunContext[IncidentDeps], instance_id: str, attempt: int = 1, confirmation_ref: str | None = None) -> dict[str, Any]:
     """Restart one instance (e.g. order-gateway-2). Its memory and CPU go back to baseline; it is unavailable for a
     few minutes while restarting.
 
     Asking again for the same instance returns the first result without a second restart. Only if the problem came
     back after a completed restart (at least 10 minutes later, seen in fresh metrics), ask again with attempt=2.
+    On a critical component (matching-engine, reference-db) pass the approval_ref of request_approval as confirmation_ref.
     """
-    return _act(ctx, "restart_instance", instance_id, attempt, lambda key: ctx.deps.tools.restart_instance(instance_id, idempotency_key=key))
+    # The permission and approval checks are not here: the hook runs them before this function (permissions.py).
+    return _act(ctx, "restart_instance", instance_id, attempt, lambda key: ctx.deps.tools.restart_instance(instance_id, idempotency_key=key, confirmation_ref=confirmation_ref))
 
 
-def rollback_change(ctx: RunContext[IncidentDeps], change_id: str, attempt: int = 1) -> dict[str, Any]:
+def rollback_change(ctx: RunContext[IncidentDeps], change_id: str, attempt: int = 1, confirmation_ref: str | None = None) -> dict[str, Any]:
     """Roll back a change from recent_changes (e.g. CHG-4310). Asking again for the same change does not roll it
-    back twice. attempt=2 only for a deliberate second rollback.
+    back twice. attempt=2 only for a deliberate second rollback. A change on a critical component needs the
+    approval_ref of request_approval as confirmation_ref.
     """
-    return _act(ctx, "rollback_change", change_id, attempt, lambda key: ctx.deps.tools.rollback_change(change_id, idempotency_key=key))
+    return _act(ctx, "rollback_change", change_id, attempt, lambda key: ctx.deps.tools.rollback_change(change_id, idempotency_key=key, confirmation_ref=confirmation_ref))
+
+
+def request_approval(ctx: RunContext[IncidentDeps], action: Literal["restart_instance", "rollback_change"], target: str, reason: str) -> dict[str, Any]:
+    """Ask a person to approve one action on one target of a critical component (matching-engine, reference-db).
+
+    reason: why, with the evidence. Returns an approval_ref to pass as confirmation_ref of that action. An approval
+    is valid for that action and target only, for a short time, and for one action.
+    """
+    # The approver's role is chosen by the harness, never by the model, and is never the requester's own (Class 5).
+    approver = approver_for(ctx.deps.identity["role"], load_approval_policy())
+    return ctx.deps.tools.request_approval(action, target, reason, approver_role=approver)
 
 
 def action_status(ctx: RunContext[IncidentDeps], idempotency_key: str) -> dict[str, Any]:
@@ -335,7 +352,7 @@ def action_status(ctx: RunContext[IncidentDeps], idempotency_key: str) -> dict[s
     return ctx.deps.tools.action_status(idempotency_key)
 
 
-ACTION_TOOLS = [restart_instance, rollback_change, action_status]
+ACTION_TOOLS = [restart_instance, rollback_change, action_status, request_approval]
 
 
 # --- Step 4.1: writing memory ---------------------------------------------------------------------------------

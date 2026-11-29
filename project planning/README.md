@@ -35,7 +35,7 @@ One ticket per step of [docs/STRATEGY.md](../docs/STRATEGY.md), numbered in buil
 | 21 | 4.4 | [Write a shift handover note](21-step-4.4-handover.md) | Done |
 | 22 | 4.5 | [Run UC-18, UC-19, UC-21, UC-22 plus earlier cases and tag v4](22-step-4.5-v4-runs.md) | Done |
 | 23 | 5.1 | [Add a hook before every action: role permissions](23-step-5.1-role-hook.md) | Done |
-| 24 | 5.2 | [Require approval for critical targets](24-step-5.2-approvals.md) | To do |
+| 24 | 5.2 | [Require approval for critical targets](24-step-5.2-approvals.md) | Done |
 | 25 | 5.3 | [Refuse a restart without a recent metrics read](25-step-5.3-no-action-without-data.md) | To do |
 | 26 | 5.4 | [Mask personal data in logs before the model sees them](26-step-5.4-pii-masking.md) | To do |
 | 27 | 5.5 | [Detect instructions hidden in logs and tickets](27-step-5.5-injection-detector.md) | To do |

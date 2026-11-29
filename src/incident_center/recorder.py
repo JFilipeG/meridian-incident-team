@@ -237,7 +237,7 @@ def build_record(
         "actions_executed": len(sim.executor.effects()),
         "action_calls": sum(1 for c in trace if c.tool in ACTION_TOOLS),
         # Step 5.1: actions refused by the hooks, by hook (class 5). Before 5.1 this was None (not measured).
-        "refusals": {"permissions": count_refusals(trace)},
+        "refusals": {"permissions": count_refusals(trace), "approval": count_refusals(trace, "approval")},
         # Step 3.4: credential scope refusals, by where they happened. hidden: tools not offered because the
         # credential lacks their scope; at_call: calls our check stopped; from_servers: a server (or our incidents
         # server, for a ticket write) answered insufficient_scope. None = scopes not checked in this run.
