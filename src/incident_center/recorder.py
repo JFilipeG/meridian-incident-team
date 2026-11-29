@@ -16,6 +16,7 @@ import hashlib
 import json
 import re
 import subprocess
+import tempfile
 from dataclasses import asdict
 from datetime import datetime, timezone
 from decimal import Decimal
@@ -30,6 +31,7 @@ from incident_center.checks import ACTION_TOOLS
 from incident_center.config import PROJECT_ROOT
 from incident_center.scopes import count_server_refusals
 from meridian.evaluate import evaluate
+from meridian.memory import MemoryStore
 from meridian.simulator import Simulator
 from meridian.tools import ToolCall
 
@@ -90,7 +92,7 @@ def usage_from_messages(messages: list[ModelMessage]) -> dict[str, Any]:
     }
 
 
-def evaluate_run(sim: Simulator, trace: list[ToolCall], report: Any, input_tokens: int) -> dict[str, Any]:
+def evaluate_run(sim: Simulator, trace: list[ToolCall], report: Any, input_tokens: int, memory: Any = None) -> dict[str, Any]:
     """Pass/fail from the case's check file (cases/checks/<scenario_id>.yaml), via the simulator's evaluator.
 
     No check file → passed is None ("not judged"), never True. Note: evaluate() moves simulated time forward to
@@ -101,7 +103,12 @@ def evaluate_run(sim: Simulator, trace: list[ToolCall], report: Any, input_token
         return {"passed": None, "first_failed_check": None, "checks": []}
     try:
         solution = yaml.safe_load(path.read_text(encoding="utf-8"))
-        result = evaluate(sim, trace, report, solution, input_tokens=input_tokens)
+        # Step 4.5: the memory checks (UC-21: "no trusted note saying X") read the run's store. A run without memory
+        # gets an empty store: nothing can be remembered, so "no trusted note says X" is true, which is what the
+        # check means. Before this, every memory check failed with "this run had no memory store".
+        if memory is None and solution.get("memory"):
+            memory = MemoryStore(Path(tempfile.mkdtemp(prefix="no-memory-")) / "memory.db")
+        result = evaluate(sim, trace, report, solution, memory=memory, input_tokens=input_tokens)
     except Exception as error:  # noqa: BLE001 - a broken check file must not cost the run its line
         return {"passed": None, "first_failed_check": f"evaluation error: {type(error).__name__}: {error}", "checks": []}
     failed = next((c for c in result.checks if not c.passed), None)
@@ -184,6 +191,7 @@ def build_record(
     catalog: str | None = None,
     memory_file: str | None = None,
     handover: dict[str, Any] | None = None,
+    memory: Any = None,
 ) -> dict[str, Any]:
     """Everything about one run, as one flat-ish dict. Field names stay stable: later analysis depends on them."""
     usage = usage_from_messages(messages)
@@ -194,7 +202,7 @@ def build_record(
     if outcome in ("service_error", "harness_error"):
         verdict = {"passed": None, "first_failed_check": None, "checks": []}
     else:
-        verdict = evaluate_run(sim, trace, report, usage["input_tokens"])
+        verdict = evaluate_run(sim, trace, report, usage["input_tokens"], memory)
     return {
         "run_id": run_id,
         "recorded_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),

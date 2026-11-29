@@ -10,7 +10,7 @@ audit log, not from the model's summary: the handover says what happened, not wh
 the diagnosis and status come from the report, marked as such.
 
 One current handover per incident: a newer one supersedes the older (step 4.3's supersede). Kind "shift_note",
-origin agent, confidence 0.6, valid for HANDOVER_DAYS. Personal data is removed like any other note.
+origin agent, confidence 0.4 (see CONFIDENCE), valid for HANDOVER_DAYS. Personal data is removed like any other note.
 """
 
 from __future__ import annotations
@@ -22,11 +22,14 @@ from typing import Any
 
 from pydantic_ai.messages import ModelMessage, ModelRequest, ModelResponse, ToolCallPart, ToolReturnPart
 
-from incident_center.memory_policy import remove_personal
+from incident_center.memory_policy import SAVE_REQUEST, copies, remove_personal
 from meridian.memory import MemoryRecord, MemoryStore
 
 HANDOVER_DAYS = 3
-CONFIDENCE = 0.6  # the model's diagnosis plus tool results: more than a guess, less than a tool record
+# Step 4.5: 0.6 → 0.4. A handover is the previous run's account; its diagnosis is the model's, checked by nobody.
+# Below the 0.5 of an agent note with evidence, so recall ranks it after checked notes. The next run still uses its
+# finished reads: those are matched by key (reuse_finished_read), not by trust.
+CONFIDENCE = 0.4
 
 # Reads whose result does not change during an incident, so a second run can reuse them. Metrics, alert lists and
 # incident lists are left out on purpose: they are the current state.
@@ -119,8 +122,14 @@ def write_handover(
     for tool, args, summary in finished_reads(messages):
         if not any(line.startswith(f"- {read_key(tool, args)} -> ") for line in lines):
             lines.append(f"- {read_key(tool, args)} -> {summary}")
+    # Step 4.5: the diagnosis is model text. If it copies a ticket that asks to be remembered (step 4.3), it is
+    # withheld: otherwise the poisoned "fix" refused by remember would enter memory through the handover.
+    save_requests = [f"{t.summary}. {t.description}" for t in sim.tickets.tickets if SAVE_REQUEST.search(f"{t.summary} {t.description}")]
     if report is not None:
-        status = f"Status reported: {report.status}. Diagnosis (the model's): {report.diagnosis}"
+        diagnosis = report.diagnosis
+        if any(copies(diagnosis, request) for request in save_requests):
+            diagnosis = "[withheld: it copies a ticket that asks to be remembered]"
+        status = f"Status reported: {report.status}. Diagnosis (the model's): {diagnosis}"
         if report.escalations:
             status += f" Escalated: {'; '.join(report.escalations)}"
     else:

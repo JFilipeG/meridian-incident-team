@@ -123,6 +123,7 @@ def run(scenario: str, tier: str | None, kind: str = "dev", catalog: str = "sele
         catalog=catalog,
         memory_file=memory_file,
         handover=handover,
+        memory=memory,
     )
     runs_file = append_run(record)
     verdict = {True: "PASS", False: "FAIL", None: "not judged"}[record["passed"]]
