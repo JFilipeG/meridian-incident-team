@@ -16,6 +16,9 @@ Servers in the catalog:
 Step 3.3: every server's catalog goes through the gatekeeper first (gatekeeper.py). Only the tools it allows are
 offered to the model; the review (offered and refused tools, with reasons) is returned for the run record.
 
+Step 3.4: the gatekeeper also needs the credential's scopes (scopes.py), and every server's toolset is wrapped in a
+scope check that runs on each call, so a credential rotated after the review still stops the call on our side.
+
 All servers run in the same process, on the same simulator: a restart through the agent's own tool changes what
 monitoring returns. Their calls are traced like the agent's other tools (server.tool in the simulator's trace).
 """
@@ -29,6 +32,7 @@ from pydantic_ai.mcp import MCPToolset
 
 from incident_center.gatekeeper import Review, list_described_catalog, load_lock, load_selection, review
 from incident_center.incident_server import build_incident_server
+from incident_center.scopes import ScopeCheckedToolset, credential_scopes, load_required_scopes
 from meridian.mcp_servers import build_servers
 from meridian.tools import MeridianTools
 
@@ -47,7 +51,9 @@ def build_toolsets(tools: MeridianTools, native_tools: list[str]) -> tuple[list[
     servers = catalog_servers(tools)
     described = list_described_catalog(servers)
     fingerprints = {server: {tool: fp for tool, (fp, _) in items.items()} for server, items in described.items()}
-    decision = review(fingerprints, load_lock(), load_selection("incident"), native_tools, PRIORITY)
+    required = load_required_scopes()
+    granted = {server: credential_scopes(tools, server) for server in servers}
+    decision = review(fingerprints, load_lock(), load_selection("incident"), native_tools, PRIORITY, required, granted)
     decision.approved_descriptions = {s: {t: described[s][t][1] for t in allowed} for s, allowed in decision.allowed.items()}
     toolsets = []
     for name, approved in decision.approved_descriptions.items():
@@ -57,5 +63,13 @@ def build_toolsets(tools: MeridianTools, native_tools: list[str]) -> tuple[list[
             def allow(ctx: Any, tool: Any, approved: dict[str, str] = approved) -> bool:
                 return approved.get(tool.name) == (tool.description or "")
 
-            toolsets.append(MCPToolset(servers[name]).filtered(allow).prefixed(name))
+            # Scope check inside the prefix, so it sees the server's own tool names (add_comment, not tickets_add_comment).
+            checked = ScopeCheckedToolset(
+                MCPToolset(servers[name]).filtered(allow),
+                server=name,
+                required={key.split(".", 1)[1]: scope for key, scope in required.items() if key.split(".", 1)[0] == name},
+                granted=lambda name=name: credential_scopes(tools, name),
+                refused=decision.refused_calls,
+            )
+            toolsets.append(checked.prefixed(name))
     return toolsets, decision

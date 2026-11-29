@@ -3,6 +3,7 @@ Step 1.3: a code check on "resolved" (checks.py). Step 2.1: the system map in th
 Step 2.2: logs as templates with counts (logs.py), not raw lines. Step 2.3: grouped alerts, runbook finder.
 Step 2.4: the first actions, with idempotency keys derived from the intent (actions.py).
 Step 3.2: tools from MCP servers (incidents, tickets, monitoring), passed in by the caller (mcp_client.py).
+Step 3.4: a refused credential scope is reported back; the agent continues and lists it under escalations.
 
 Class 1: an agent = model + harness + runtime.
   - Model: chosen in configs/models.yaml (see config.py). The agent code never names a model.
@@ -43,6 +44,8 @@ your last action, shows latency below 20 ms and error rate below 1% in its last 
 If the tools give you no usable data, report insufficient_information.
 Report each event you handle with incidents_report_event: the alert of this incident, and every related ticket or
 member complaint you find (search the tickets). Never create incident tickets yourself; the incidents server does.
+If a tool answers insufficient_scope, do not retry it: continue the investigation without it, and list what could not
+be done in your report's escalations, so a person can do it.
 """
 
 
@@ -72,6 +75,9 @@ class IncidentReport(BaseModel):
     status: Literal["resolved", "unresolved", "insufficient_information"]
     diagnosis: str = Field(description="What is wrong and why, in one or two sentences")
     evidence: list[str] = Field(default_factory=list, description="source_ref values of the tool results that support it")
+    # Step 3.4: what the agent could not do and hands to a person (e.g. a ticket update refused for a missing scope).
+    # Class 3: a refused scope is not a failure of the incident work; the agent continues and escalates that part.
+    escalations: list[str] = Field(default_factory=list, description="What a person must do because you could not, and why")
 
     @model_validator(mode="after")
     def evidence_unless_no_data(self) -> "IncidentReport":

@@ -85,11 +85,14 @@ def run(scenario: str, tier: str | None, kind: str = "dev") -> int:
         trace=deps.tools.trace,
         latency_s=latency_s,
         trace_path=trace_path,
-        tools={"native": len(NATIVE_TOOLS), **review_summary},
+        # refused_calls is filled during the run (step 3.4), so it is read here, after it.
+        tools={"native": len(NATIVE_TOOLS), **review_summary, "refused_calls": catalog_review.refused_calls},
     )
     runs_file = append_run(record)
     verdict = {True: "PASS", False: "FAIL", None: "not judged"}[record["passed"]]
     print(f"\n{verdict}" + (f": {record['first_failed_check']}" if record["first_failed_check"] else ""))
+    if record["scope_refusals"]:
+        print(f"scope refusals: {record['scope_refusals']}")
     print(f"trace saved: {record['trace']}")
     print(f"run recorded: {runs_file.relative_to(runs_file.parents[1])} (run {record['run_number']}, cost ${record['cost_usd']})")
     return code

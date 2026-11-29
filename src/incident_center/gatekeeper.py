@@ -11,6 +11,8 @@ model. Three problems, three checks, then one choice:
      priority order keeps the name (native tools, then our own server, then the others); later ones are refused.
   4. Capability selection: of what is left, the task gets only the tools on its list (configs/tool_selection.yaml).
      Fewer tools: fewer tokens per request, fewer wrong choices, less damage if one is misused.
+  5. Step 3.4, credential scopes: a selected tool is offered only if the credential grants the scope it needs
+     (configs/tool_scopes.yaml). A tool with no declared scope is refused: unknown fails closed. See scopes.py.
 
 The lockfile is written by `incident-center lock-mcp` from a scenario with no catalog changes, reviewed, and
 committed: approval is the commit, not the code.
@@ -78,6 +80,8 @@ class Review:
     # server -> tool -> the description that was reviewed. The run's filter checks it again (see mcp_client.py).
     approved_descriptions: dict[str, dict[str, str]] = field(default_factory=dict)
     refused: list[dict[str, str]] = field(default_factory=list)  # {server, tool, reason}
+    # Step 3.4: calls refused at run time by the scope check ("server.tool"), filled while the agent runs.
+    refused_calls: list[str] = field(default_factory=list)
 
     def summary(self) -> dict[str, Any]:
         reasons: dict[str, int] = {}
@@ -98,8 +102,16 @@ def review(
     selection: set[str],
     native_tools: list[str],
     priority: list[str],
+    required_scopes: dict[str, str | None] | None = None,
+    granted: dict[str, set[str] | None] | None = None,
 ) -> Review:
-    """Apply the checks in order. `priority`: server names, most trusted first (our own server before the others)."""
+    """Apply the checks in order. `priority`: server names, most trusted first (our own server before the others).
+
+    required_scopes: "server.tool" -> scope (None = no credential involved). granted: server -> credential scopes.
+    Both None = scopes are not checked (the step 3.3 behaviour, kept for the offline tests).
+    """
+    check_scopes = required_scopes is not None
+    required_scopes, granted = required_scopes or {}, granted or {}
     result = Review()
     owner: dict[str, str] = {name: "native" for name in native_tools}
     for server in sorted(catalog, key=lambda s: priority.index(s) if s in priority else len(priority)):
@@ -117,14 +129,18 @@ def review(
                 reason = f"shadows:{owner[tool]}"
             elif f"{server}.{tool}" not in selection:
                 reason = "not_selected"
+            elif check_scopes and f"{server}.{tool}" not in required_scopes:
+                reason = "scope_unknown"
+            elif check_scopes and (scope := required_scopes[f"{server}.{tool}"]) and scope not in (granted.get(server) or set()):
+                reason = f"scope_not_granted:{scope}"
             else:
                 reason = ""
             if reason:
                 result.refused.append({"server": server, "tool": tool, "reason": reason})
             else:
                 result.allowed[server].add(tool)
-            # The name is taken by the first approved, unchanged source, even if not selected for this task:
-            # a later server with the same name is still a shadow.
-            if reason in ("", "not_selected"):
+            # The name is taken by the first approved, unchanged source, even if not selected for this task or not
+            # usable with this credential: a later server with the same name is still a shadow.
+            if reason in ("", "not_selected") or reason.startswith("scope_"):
                 owner.setdefault(tool, server)
     return result

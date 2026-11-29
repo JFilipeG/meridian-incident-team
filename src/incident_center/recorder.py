@@ -28,6 +28,7 @@ from pydantic_ai.messages import ModelMessage, ModelRequest, ModelResponse
 from incident_center import STEP
 from incident_center.checks import ACTION_TOOLS
 from incident_center.config import PROJECT_ROOT
+from incident_center.scopes import count_server_refusals
 from meridian.evaluate import evaluate
 from meridian.simulator import Simulator
 from meridian.tools import ToolCall
@@ -202,6 +203,16 @@ def build_record(
         "actions_executed": len(sim.executor.effects()),
         "action_calls": sum(1 for c in trace if c.tool in ACTION_TOOLS),
         "refusals": None,  # no guard can refuse an action yet (class 5); None = not measured, not zero
+        # Step 3.4: credential scope refusals, by where they happened. hidden: tools not offered because the
+        # credential lacks their scope; at_call: calls our check stopped; from_servers: a server (or our incidents
+        # server, for a ticket write) answered insufficient_scope. None = scopes not checked in this run.
+        "scope_refusals": {
+            "hidden": tools["mcp_tools_refused"].get("scope_not_granted", 0) + tools["mcp_tools_refused"].get("scope_unknown", 0),
+            "at_call": len(tools["refused_calls"]),
+            "from_servers": count_server_refusals(trace),
+        }
+        if tools and "refused_calls" in tools
+        else None,
         "latency_s": round(latency_s, 2),
         "sim_minutes": sim_minutes,
         "trace": str(trace_path.relative_to(PROJECT_ROOT)),
