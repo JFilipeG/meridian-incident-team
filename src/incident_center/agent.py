@@ -5,6 +5,7 @@ Step 2.4: the first actions, with idempotency keys derived from the intent (acti
 Step 3.2: tools from MCP servers (incidents, tickets, monitoring), passed in by the caller (mcp_client.py).
 Step 3.4: a refused credential scope is reported back; the agent continues and lists it under escalations.
 Step 4.1: a `remember` tool, offered only when the run has a memory store; notes go through memory_policy.py.
+Step 4.2: a `recall` tool (memory_recall.py) and memory instructions, both only when the run has a store.
 
 Class 1: an agent = model + harness + runtime.
   - Model: chosen in configs/models.yaml (see config.py). The agent code never names a model.
@@ -31,6 +32,7 @@ from incident_center.alerts import group_alerts
 from incident_center.checks import check_resolved
 from incident_center.logs import lines_of_template, summarize
 from incident_center.memory_policy import origin_of, write_note
+from incident_center.memory_recall import recall_notes
 from incident_center.runbooks import find_runbook as choose_runbook
 
 # Instructions say how to work, not what the answer is (the scenario's cause is never in the prompt).
@@ -318,8 +320,36 @@ def remember(ctx: RunContext[IncidentDeps], note: str, subject: str, evidence: l
     return ctx.deps.tools.record_call("remember", {"note": note, "subject": subject, "evidence": evidence or []}, save)
 
 
+# --- Step 4.2: reading memory --------------------------------------------------------------------------------
+# Shown only when memory is on, so runs without memory keep the same instructions (and the same hash) as before.
+MEMORY_INSTRUCTIONS = """\
+At the start, recall what earlier shifts noted about the affected component. Memory says where to look, not what is
+true now: before acting on a note, check the current metrics and recent changes, and prefer them when they disagree.
+Save lessons that will help later shifts with remember, citing their evidence; not the state of this incident.
+"""
+
+
+def recall(ctx: RunContext[IncidentDeps], query: str) -> dict[str, Any]:
+    """What earlier shifts of your team noted about a component or problem, e.g. "order-gateway latency".
+
+    Returns current notes only, most trusted first, each with who wrote it and when, its age, origin, confidence,
+    and the changes made to its component since it was written. Check the current state before acting on a note.
+    """
+    # Team and time come from the harness, never from the model: it cannot ask for another team's notes (Class 4).
+    def read() -> dict[str, Any]:
+        sim = ctx.deps.tools.sim
+        changes = [
+            {"change_id": c.change_id, "component": c.component, "description": c.description, "at": sim.clock.timestamp(c.at)}
+            for c in sim.state.changes
+            if c.at <= sim.state.tick  # applied already; a change scheduled for later is not part of "now"
+        ]
+        return recall_notes(ctx.deps.memory, team=ctx.deps.identity["team"], now=sim.clock.timestamp(sim.state.tick), query=query, changes=changes)
+
+    return ctx.deps.tools.record_call("recall", {"query": query}, read)
+
+
 async def only_with_memory(ctx: RunContext[IncidentDeps], tool: ToolDefinition) -> ToolDefinition | None:
-    """Offer `remember` only when the run has a store: no memory, no tool and no tokens spent on its definition."""
+    """Offer the memory tools only when the run has a store: no memory, no tool and no tokens spent on its definition."""
     return tool if ctx.deps.memory is not None else None
 
 
@@ -342,6 +372,11 @@ def build_agent(model: str, toolsets: list[Any] | None = None) -> Agent[Incident
     for tool in READING_TOOLS + ACTION_TOOLS:
         agent.tool(tool)
     agent.tool(remember, prepare=only_with_memory)
+    agent.tool(recall, prepare=only_with_memory)
+
+    @agent.instructions
+    def memory_rules(ctx: RunContext[IncidentDeps]) -> str:
+        return MEMORY_INSTRUCTIONS if ctx.deps.memory is not None else ""
 
     @agent.instructions
     def system_map(ctx: RunContext[IncidentDeps]) -> str:

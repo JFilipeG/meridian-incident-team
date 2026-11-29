@@ -3,6 +3,7 @@
 Step 1.1 prints the report and the tool trace. Step 1.2 also saves a readable trace to results/traces/.
 Step 1.4 records one line per run in results/runs.jsonl (recorder.py); `--kind` marks dev or experiment runs.
 Step 4.1: `--memory [file]` gives the run a persistent memory store (default state/memory.db); off by default.
+Step 4.2: with a store, the scenario's memory_seed (notes from earlier shifts) is loaded into it first.
 """
 
 from __future__ import annotations
@@ -50,6 +51,10 @@ def run(scenario: str, tier: str | None, kind: str = "dev", catalog: str = "sele
     _, _, component = str(sim.scenario.incident.get("alert", "")).partition("/")
     # Step 4.1: the same file across runs is what lets one shift's notes reach the next (Class 4).
     memory = open_store(memory_file) if memory_file else None
+    if memory is not None:
+        # Step 4.2: notes from earlier shifts that the scenario starts with. Their ids are kept, so seeding the same
+        # scenario twice into one file adds nothing the second time.
+        memory.seed(sim.scenario.memory_seed)
     deps = IncidentDeps(tools=MeridianTools(sim), component=component or None, memory=memory)
     brief = sim.incident_brief()
     case = sim.scenario.scenario_id
@@ -60,7 +65,7 @@ def run(scenario: str, tier: str | None, kind: str = "dev", catalog: str = "sele
     # Step 3.3: the gatekeeper reviews the MCP catalog before the model sees anything (gatekeeper.py).
     toolsets, catalog_review = build_toolsets(deps.tools, NATIVE_TOOLS, catalog)
     review_summary = catalog_review.summary()
-    native = len(NATIVE_TOOLS) + (1 if memory else 0)  # remember is offered only with a store
+    native = len(NATIVE_TOOLS) + (2 if memory else 0)  # remember and recall are offered only with a store
     print(f"tools offered: {native} native + {review_summary['mcp_tools_offered']} MCP; refused: {review_summary['mcp_tools_refused']}")
     for refusal in review_summary["mcp_refusals"]:
         print(f"  refused {refusal}")
