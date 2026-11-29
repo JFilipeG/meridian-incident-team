@@ -321,6 +321,7 @@ def restart_instance(ctx: RunContext[IncidentDeps], instance_id: str, attempt: i
     Asking again for the same instance returns the first result without a second restart. Only if the problem came
     back after a completed restart (at least 10 minutes later, seen in fresh metrics), ask again with attempt=2.
     On a critical component (matching-engine, reference-db) pass the approval_ref of request_approval as confirmation_ref.
+    Needs a read_metrics of the instance's component from the last 10 minutes.
     """
     # The permission and approval checks are not here: the hook runs them before this function (permissions.py).
     return _act(ctx, "restart_instance", instance_id, attempt, lambda key: ctx.deps.tools.restart_instance(instance_id, idempotency_key=key, confirmation_ref=confirmation_ref))

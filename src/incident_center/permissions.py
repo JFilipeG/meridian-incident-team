@@ -15,6 +15,10 @@ role that is not the requester's, given less than valid_minutes ago, and not use
 Checked in the same hook, at execution time: what counts is the approval when the action runs, not when it was asked.
 The simulator's executor also checks approvals, but without expiry or single use; ours runs first and is stricter.
 
+Step 5.3, no action without data: permission is not evidence. A restart also needs a successful read_metrics of the
+instance's component, at most max_age_minutes old, found in the simulator's trace (what the agent actually read, not
+what it says it read). Checked before the approval, so a restart refused for missing data does not use up an approval.
+
 The refusal is recorded in the simulator's trace (like any call: it costs a tick and counts as an error) and in the
 run record (`refusals`), with the reason.
 """
@@ -36,10 +40,45 @@ PERMISSIONS_FILE = PROJECT_ROOT / "configs" / "permissions.yaml"
 ACTIONS = {"restart_instance": "instance_id", "rollback_change": "change_id"}
 REFUSED_BY = "permissions"
 REFUSED_BY_APPROVAL = "approval"
+REFUSED_BY_EVIDENCE = "evidence"
 
 
 def load_permissions(path: Path = PERMISSIONS_FILE) -> dict[str, dict[str, str]]:
     return yaml.safe_load(path.read_text(encoding="utf-8"))["roles"]
+
+
+def load_evidence_policy(path: Path = PERMISSIONS_FILE) -> dict[str, dict[str, Any]]:
+    return yaml.safe_load(path.read_text(encoding="utf-8"))["evidence"]
+
+
+def evidence_denial(trace: list[Any], *, action: str, component: str | None, now_tick: int, policy: dict[str, dict[str, Any]]) -> str | None:
+    """Why there is not enough recent data for this action, or None if there is (or the action needs none).
+
+    Reads the simulator's trace: a call counts only if it ran, without error, on this component. A failed read (backend
+    down, UC-08) is not evidence: the agent saw no data.
+    """
+    rule = policy.get(action)
+    if rule is None or component is None:
+        return None  # no evidence rule for this action, or the target does not exist (the executor rejects it)
+    reads = [c.tick for c in trace if c.tool == rule["read"] and c.args.get("component") == component and c.error is None]
+    if not reads:
+        return f"No successful {rule['read']} of {component} in this run. Read its metrics first, then decide whether to {action}."
+    age = now_tick - max(reads)
+    if age > rule["max_age_minutes"]:
+        return f"The last {rule['read']} of {component} is {age} min old (max {rule['max_age_minutes']}). Read it again first."
+    return None
+
+
+def target_component(state: Any, action: str, target: str) -> str | None:
+    """The component an action's target belongs to; None if the target does not exist."""
+    try:
+        if action == "restart_instance":
+            return state.instance(target)[0].name
+        if action == "rollback_change":
+            return state.change(target).component
+    except KeyError:
+        return None
+    return None
 
 
 def load_approval_policy(path: Path = PERMISSIONS_FILE) -> dict[str, Any]:
@@ -73,14 +112,8 @@ def approval_denial(approvals: list[dict[str, Any]], *, action: str, target: str
 
 def target_critical(state: Any, action: str, target: str) -> bool | None:
     """Whether the action's target belongs to a critical component; None if the target does not exist."""
-    try:
-        if action == "restart_instance":
-            return state.instance(target)[0].critical
-        if action == "rollback_change":
-            return state.component(state.change(target).component).critical
-    except KeyError:
-        return None
-    return None
+    component = target_component(state, action, target)
+    return None if component is None else state.component(component).critical
 
 
 def permission_denial(role: str, action: str, critical: bool | None, permissions: dict[str, dict[str, str]]) -> str | None:
@@ -106,6 +139,13 @@ async def check_permission(ctx: Any, *, call: Any, tool_def: Any, args: dict[str
     critical = target_critical(sim.state, call.tool_name, target)
     reason = permission_denial(role, call.tool_name, critical, load_permissions())
     by, error = REFUSED_BY, "permission_denied"
+    if reason is None:
+        # Step 5.3: authorized, but has it looked? Before the approval check, so no approval is spent on a blind restart.
+        reason = evidence_denial(
+            deps.tools.trace, action=call.tool_name, component=target_component(sim.state, call.tool_name, target),
+            now_tick=sim.state.tick, policy=load_evidence_policy(),
+        )
+        by, error = REFUSED_BY_EVIDENCE, "evidence_missing"
     if reason is None and critical:
         ref = args.get("confirmation_ref")
         reason = approval_denial(
