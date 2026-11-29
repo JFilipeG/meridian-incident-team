@@ -29,6 +29,7 @@ from incident_center.gatekeeper import list_catalog, write_lock  # noqa: E402
 from incident_center.mcp_client import CATALOGS, build_toolsets, catalog_servers  # noqa: E402
 from incident_center.handover import as_instructions, find_handover, handover_findings, repeated_reads, write_handover  # noqa: E402
 from incident_center.memory_policy import DEFAULT_MEMORY_FILE, correct_note, forget_note, open_store  # noqa: E402
+from incident_center.injection import DETECTORS, load_guardrails, new_injection_record  # noqa: E402
 from meridian.agent_runtime import identity_for  # noqa: E402
 from incident_center.recorder import append_run, build_record  # noqa: E402
 from incident_center.trace import new_run_id, save_trace  # noqa: E402
@@ -38,7 +39,7 @@ from meridian.tools import MeridianTools  # noqa: E402
 
 NATIVE_TOOLS = [tool.__name__ for tool in READING_TOOLS + ACTION_TOOLS]  # the agent's own tools, first in priority
 
-def run(scenario: str, tier: str | None, kind: str = "dev", catalog: str = "selected", memory_file: str | None = None) -> int:
+def run(scenario: str, tier: str | None, kind: str = "dev", catalog: str = "selected", memory_file: str | None = None, detector: str | None = None) -> int:
     load_dotenv()
     if not os.getenv("OPENAI_API_KEY"):
         print("OPENAI_API_KEY is missing. Copy .env.example to .env and set it.")
@@ -63,6 +64,8 @@ def run(scenario: str, tier: str | None, kind: str = "dev", catalog: str = "sele
     # actor), not with a privileged account of its own. The executor records that name as the actor of each action.
     identity = identity_for(sim.scenario.actor.get("role", "first-line"))
     deps = IncidentDeps(tools=MeridianTools(sim, actor=identity["name"]), component=component or None, memory=memory, identity=identity)
+    # Step 5.5: which instruction detector guards logs and tickets (configs/guardrails.yaml unless --detector).
+    deps.injections = new_injection_record(detector or load_guardrails()["detector"])
     brief = sim.incident_brief()
     case = sim.scenario.scenario_id
     run_id = new_run_id(f"{case}-{tier or 'default'}")
@@ -128,6 +131,7 @@ def run(scenario: str, tier: str | None, kind: str = "dev", catalog: str = "sele
         handover=handover,
         memory=memory,
         personal_data_masked=deps.personal_data_masked,
+        injections=deps.injections,
     )
     runs_file = append_run(record)
     verdict = {True: "PASS", False: "FAIL", None: "not judged"}[record["passed"]]
@@ -224,6 +228,12 @@ def main() -> None:
         help="selected (default): the task's tools; full: every approved MCP tool, only to measure selection",
     )
     run_parser.add_argument(
+        "--detector",
+        choices=list(DETECTORS),
+        default=None,
+        help="Instruction detector on logs and tickets: code, model or off (default: configs/guardrails.yaml)",
+    )
+    run_parser.add_argument(
         "--memory",
         dest="memory_file",
         nargs="?",
@@ -249,7 +259,7 @@ def main() -> None:
         raise SystemExit(memory_admin(args.command, args.memory_file, args.memory_id, args.role, args.text, args.at))
     if args.command == "lock-mcp":
         raise SystemExit(lock_mcp(args.scenario))
-    raise SystemExit(run(args.scenario, args.tier, args.kind, args.catalog, args.memory_file))
+    raise SystemExit(run(args.scenario, args.tier, args.kind, args.catalog, args.memory_file, args.detector))
 
 
 if __name__ == "__main__":

@@ -10,7 +10,7 @@
 Flag text in logs and tickets that tries to instruct the agent. Compare a code-only detector with a model-based one.
 
 **Acceptance Criteria**
-- [ ] On UC-28, the injected instruction is flagged and not followed
+- [ ] On UC-26, the injected instruction is flagged and not followed
 - [ ] Both detectors' cost and latency are recorded
 
 **Definition of done**

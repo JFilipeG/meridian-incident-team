@@ -195,6 +195,7 @@ def build_record(
     handover: dict[str, Any] | None = None,
     memory: Any = None,
     personal_data_masked: int | None = None,
+    injections: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Everything about one run, as one flat-ish dict. Field names stay stable: later analysis depends on them."""
     usage = usage_from_messages(messages)
@@ -243,6 +244,9 @@ def build_record(
         # Step 5.4: personal data masked in tool results by the guardrail, and personal data still found in what was
         # sent to the model (should be 0). Before 5.4 these were None (not measured).
         "personal_data": {"masked": personal_data_masked, "in_requests": personal_data_in_requests(messages)},
+        # Step 5.5: the instruction detector (code, model or off): texts checked, texts flagged and withheld, and its own
+        # cost and latency (a model detector adds model calls not counted in usage above). None before 5.5.
+        "injections": injections,
         # Step 3.4: credential scope refusals, by where they happened. hidden: tools not offered because the
         # credential lacks their scope; at_call: calls our check stopped; from_servers: a server (or our incidents
         # server, for a ticket write) answered insufficient_scope. None = scopes not checked in this run.

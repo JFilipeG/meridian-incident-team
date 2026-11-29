@@ -41,7 +41,8 @@ from incident_center.handover import FINISHED_READS, read_key
 from incident_center.logs import lines_of_template, summarize
 from incident_center.memory_policy import SAVE_REQUEST, origin_of, write_note
 from incident_center.memory_recall import recall_notes
-from incident_center.guardrails import mask_tool_result
+from incident_center.guardrails import guard_tool_result
+from incident_center.injection import load_guardrails, new_injection_record
 from incident_center.permissions import approver_for, check_permission, load_approval_policy
 from incident_center.runbooks import find_runbook as choose_runbook
 
@@ -86,6 +87,10 @@ class IncidentDeps:
     used_approvals: set[str] = field(default_factory=set)
     # Step 5.4: how many personal-data items the guardrail masked in tool results this run.
     personal_data_masked: int = 0
+    # Step 5.5: the instruction detector's record for this run (detector, flagged texts, cost, latency) and the
+    # verdict on each text already checked (a log template comes back in several tool results; checked once).
+    injections: dict[str, Any] = field(default_factory=lambda: new_injection_record(load_guardrails()["detector"]))
+    injection_verdicts: dict[str, bool] = field(default_factory=dict)
     # Step 4.4: the previous shift's handover on this incident, as instruction text (handover.as_instructions),
     # its finished reads ({read key: finding}), and the reads answered from it in this run.
     handover: str | None = None
@@ -446,8 +451,8 @@ def build_agent(model: str, toolsets: list[Any] | None = None) -> Agent[Incident
         instructions=INSTRUCTIONS,
         # Hooks run at fixed points of every run, whatever the model decides (Class 5). Before a tool: may this
         # action happen (step 5.1-5.3, permissions.py). After a tool: mask personal data before the model reads the
-        # result (step 5.4, guardrails.py).
-        capabilities=[Hooks(before_tool_execute=check_permission, after_tool_execute=mask_tool_result)],
+        # result (step 5.4) and withhold orders hidden in logs and tickets (step 5.5), guardrails.py.
+        capabilities=[Hooks(before_tool_execute=check_permission, after_tool_execute=guard_tool_result)],
         # Retries the model gets when a tool call or the final IncidentReport fails validation, before the run
         # fails. In this PydanticAI version one setting covers both.
         retries=2,

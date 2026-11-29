@@ -1,4 +1,5 @@
-"""Step 5.4: guardrails, checks on the content that goes into the model. Here: personal data masked in tool results.
+"""Step 5.4: guardrails, checks on the content that goes into the model. Personal data masked in tool results; from
+step 5.5 also instructions hidden in logs and tickets withheld (injection.py).
 
 Class 5, hooks vs guardrails: the permission hook (permissions.py) decides whether an action may happen. A guardrail
 looks at text. This one sits at the input boundary: every tool result (logs, tickets, MCP answers, recalled notes) is
@@ -19,6 +20,8 @@ import re
 from typing import Any
 
 from pydantic_ai.messages import ModelMessage, ModelRequest
+
+from incident_center.injection import withhold_instructions
 
 PERSONAL_DATA = (
     (re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+"), "[email]"),
@@ -52,11 +55,15 @@ def mask_value(value: Any) -> tuple[Any, int]:
     return value, 0
 
 
-async def mask_tool_result(ctx: Any, *, call: Any, tool_def: Any, args: Any, result: Any) -> Any:
-    """after_tool_execute hook: what the model receives is the masked result. Runs for every tool, MCP ones included."""
+async def guard_tool_result(ctx: Any, *, call: Any, tool_def: Any, args: Any, result: Any) -> Any:
+    """after_tool_execute hook: what the model receives. Runs for every tool, MCP ones included.
+
+    Personal data first (step 5.4), then instructions (step 5.5): the instruction detector, a model when configured,
+    must not receive personal data either.
+    """
     masked, count = mask_value(result)
     ctx.deps.personal_data_masked += count
-    return masked
+    return await withhold_instructions(ctx.deps, call.tool_name, masked)
 
 
 def personal_data_in_requests(messages: list[ModelMessage]) -> int:
