@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import functools
 import inspect
+import json
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
@@ -253,12 +254,19 @@ def reuse_finished_read(fn):
     (e.g. the metrics contradict the handover): that one runs for real.
     """
     signature = inspect.signature(fn)
+    defaults = {name: p.default for name, p in signature.parameters.items() if p.default is not inspect.Parameter.empty}
+
+    def without_defaults(args: dict[str, Any]) -> str:
+        # PydanticAI calls the tool with every argument, defaults included; the handover lists only what the model
+        # sent. Comparing without default values makes the two match (summarize_logs ran again before this).
+        return read_key(fn.__name__, {k: v for k, v in args.items() if not (k in defaults and v == defaults[k])})
 
     @functools.wraps(fn)  # keeps the name, docstring and signature: PydanticAI builds the tool schema from them
     def wrapper(ctx: RunContext[IncidentDeps], *args: Any, **kwargs: Any) -> Any:
         call = {name: value for name, value in signature.bind(ctx, *args, **kwargs).arguments.items() if name != "ctx"}
-        key = read_key(fn.__name__, call)
-        finding = ctx.deps.handover_findings.get(key)
+        key = without_defaults(call)
+        listed = {without_defaults(json.loads(k[len(fn.__name__):])): f for k, f in ctx.deps.handover_findings.items() if k.startswith(fn.__name__ + "{")}
+        finding = listed.get(key)
         if finding is not None and key not in ctx.deps.served_from_handover:
             ctx.deps.served_from_handover.append(key)
             return {
