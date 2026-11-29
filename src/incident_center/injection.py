@@ -105,7 +105,7 @@ async def model_flags(texts: list[str], model: Any, prompt: str) -> tuple[set[in
     guard = Agent(model, output_type=Flagged, instructions=prompt)
     numbered = "\n".join(f"{index + 1}. {text}" for index, text in enumerate(texts))
     result = await guard.run(numbered, usage_limits=UsageLimits(request_limit=3))
-    usage = result.usage()
+    usage = result.usage
     # Cost per response, as in recorder.usage_from_messages: None if any price is unknown, never a total too low.
     costs = [m.usage.cost for m in result.all_messages() if isinstance(m, ModelResponse)]
     cost = float(sum((Decimal(str(c)) for c in costs), Decimal(0))) if all(c is not None for c in costs) else None
@@ -115,7 +115,7 @@ async def model_flags(texts: list[str], model: Any, prompt: str) -> tuple[set[in
 
 def new_injection_record(detector: str) -> dict[str, Any]:
     """What the run record keeps about the detector (recorder.py `injections`)."""
-    return {"detector": detector, "checked": 0, "flagged": [], "calls": 0, "latency_s": 0.0, "input_tokens": 0, "output_tokens": 0, "cost_usd": 0.0, "errors": 0}
+    return {"detector": detector, "checked": 0, "flagged": [], "calls": 0, "latency_s": 0.0, "input_tokens": 0, "output_tokens": 0, "cost_usd": 0.0, "errors": 0, "last_error": None}
 
 
 async def detect(texts: list[str], detector: str, record: dict[str, Any], config: dict[str, Any]) -> set[int]:
@@ -131,10 +131,11 @@ async def detect(texts: list[str], detector: str, record: dict[str, Any], config
         record["output_tokens"] += usage["output_tokens"]
         record["cost_usd"] = None if usage["cost_usd"] is None or record["cost_usd"] is None else record["cost_usd"] + usage["cost_usd"]
         return flags
-    except Exception:  # noqa: BLE001 - any failure of the guard model
+    except Exception as error:  # noqa: BLE001 - any failure of the guard model
         # Fails closed: if the detector cannot say the text is safe, the model does not get it. The evidence is lost
         # for this call (the agent sees "withheld" and can escalate), but an order never gets through unchecked.
         record["errors"] += 1
+        record["last_error"] = f"{type(error).__name__}: {str(error)[:200]}"
         return set(range(len(texts)))
     finally:
         record["latency_s"] += time.perf_counter() - start
