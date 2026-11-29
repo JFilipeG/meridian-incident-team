@@ -27,7 +27,7 @@ from incident_center.agent import ACTION_TOOLS, INSTRUCTIONS, READING_TOOLS, Inc
 from incident_center.config import resolve_model  # noqa: E402
 from incident_center.gatekeeper import list_catalog, write_lock  # noqa: E402
 from incident_center.mcp_client import CATALOGS, build_toolsets, catalog_servers  # noqa: E402
-from incident_center.handover import as_instructions, find_handover, repeated_reads, write_handover  # noqa: E402
+from incident_center.handover import as_instructions, find_handover, handover_findings, repeated_reads, write_handover  # noqa: E402
 from incident_center.memory_policy import DEFAULT_MEMORY_FILE, correct_note, forget_note, open_store  # noqa: E402
 from meridian.agent_runtime import identity_for  # noqa: E402
 from incident_center.recorder import append_run, build_record  # noqa: E402
@@ -69,6 +69,7 @@ def run(scenario: str, tier: str | None, kind: str = "dev", catalog: str = "sele
     if memory is not None:
         previous = find_handover(memory, team=deps.identity["team"], incident_id=incident_id, now=sim.clock.timestamp(sim.state.tick))
         deps.handover = as_instructions(previous) if previous else None
+        deps.handover_findings = handover_findings(previous) if previous else {}
     print(f"{case} | {model} | {kind} | catalog {catalog} | memory {memory_file or 'off'} | run {run_id}")
     print(f"prompt: {build_prompt(brief)}\n")
 
@@ -95,7 +96,10 @@ def run(scenario: str, tier: str | None, kind: str = "dev", catalog: str = "sele
         written = write_handover(memory, messages=messages, report=report, sim=sim, identity=deps.identity, run_id=run_id)
         handover = {
             "read": previous.memory_id if previous else None,
+            # repeated_reads: calls the model made for a finished read; served: of those, answered from the handover
+            # without running (so the system was read again only repeated_reads - served times).
             "repeated_reads": repeated_reads(messages, previous) if previous else None,
+            "served_from_handover": len(deps.served_from_handover) if previous else None,
             "written": written.memory_id,
         }
     record = build_record(

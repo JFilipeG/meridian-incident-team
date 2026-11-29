@@ -32,7 +32,7 @@ CONFIDENCE = 0.6  # the model's diagnosis plus tool results: more than a guess, 
 # incident lists are left out on purpose: they are the current state.
 FINISHED_READS = ("read_alert", "find_runbook", "check_link", "recent_changes", "summarize_logs", "read_log_lines", "tickets_get_issue")
 
-_LINE = re.compile(r"^- (\w+)(\{.*?\}) -> ", re.M)  # one finished read in the note: "- tool{args} -> summary"
+_LINE = re.compile(r"^- (\w+)(\{.*?\}) -> (.*)$", re.M)  # one finished read in the note: "- tool{args} -> summary"
 
 
 def _args(part: ToolCallPart) -> dict[str, Any]:
@@ -144,9 +144,14 @@ def write_handover(
     )
 
 
+def handover_findings(record: MemoryRecord) -> dict[str, str]:
+    """{read key: finding} for each finished read listed in a handover note."""
+    return {f"{tool}{args}": finding for tool, args, finding in _LINE.findall(record.content)}
+
+
 def handover_reads(record: MemoryRecord) -> set[str]:
     """The read keys listed in a handover note."""
-    return {f"{tool}{args}" for tool, args in _LINE.findall(record.content)}
+    return set(handover_findings(record))
 
 
 def repeated_reads(messages: list[ModelMessage], record: MemoryRecord) -> int:

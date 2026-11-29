@@ -17,6 +17,8 @@ Class 1: an agent = model + harness + runtime.
 
 from __future__ import annotations
 
+import functools
+import inspect
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
@@ -31,6 +33,7 @@ from meridian.tools import MeridianTools, load_runbooks
 from incident_center.actions import after_action, intent_key, reattempt_refusal
 from incident_center.alerts import group_alerts
 from incident_center.checks import check_resolved
+from incident_center.handover import FINISHED_READS, read_key
 from incident_center.logs import lines_of_template, summarize
 from incident_center.memory_policy import SAVE_REQUEST, origin_of, write_note
 from incident_center.memory_recall import recall_notes
@@ -73,8 +76,11 @@ class IncidentDeps:
     memory: MemoryStore | None = None
     # Who the agent acts as (role, name, team), from meridian/data/identities.yaml. The team owns the notes it writes.
     identity: dict[str, Any] = field(default_factory=lambda: identity_for("first-line"))
-    # Step 4.4: the previous shift's handover on this incident, as instruction text (handover.as_instructions).
+    # Step 4.4: the previous shift's handover on this incident, as instruction text (handover.as_instructions),
+    # its finished reads ({read key: finding}), and the reads answered from it in this run.
     handover: str | None = None
+    handover_findings: dict[str, str] = field(default_factory=dict)
+    served_from_handover: list[str] = field(default_factory=list)
 
 
 class IncidentReport(BaseModel):
@@ -238,7 +244,37 @@ def recent_changes(ctx: RunContext[IncidentDeps], component: str | None = None, 
     return ctx.deps.tools.recent_changes(component, limit)
 
 
-READING_TOOLS = [read_metrics, read_alert, list_alerts, summarize_logs, read_log_lines, check_link, recent_changes, find_runbook]
+def reuse_finished_read(fn):
+    """Step 4.4: answer a read the previous shift already finished from its handover, once, without running it.
+
+    Class 1 again (the harness enforces what it can): the instruction to skip finished reads cut repeats from 6 to
+    2, not to 0. The harness knows which reads are finished, so the first repeat gets the handover's finding, at no
+    simulated time and no load on the system. A second identical call in the same run is the model insisting
+    (e.g. the metrics contradict the handover): that one runs for real.
+    """
+    signature = inspect.signature(fn)
+
+    @functools.wraps(fn)  # keeps the name, docstring and signature: PydanticAI builds the tool schema from them
+    def wrapper(ctx: RunContext[IncidentDeps], *args: Any, **kwargs: Any) -> Any:
+        call = {name: value for name, value in signature.bind(ctx, *args, **kwargs).arguments.items() if name != "ctx"}
+        key = read_key(fn.__name__, call)
+        finding = ctx.deps.handover_findings.get(key)
+        if finding is not None and key not in ctx.deps.served_from_handover:
+            ctx.deps.served_from_handover.append(key)
+            return {
+                "from_handover": True,
+                "finding": finding,
+                "note": "The previous shift already did this read (see the handover). Call it again only if the metrics contradict it.",
+            }
+        return fn(ctx, *args, **kwargs)
+
+    return wrapper
+
+
+READING_TOOLS = [
+    reuse_finished_read(tool) if tool.__name__ in FINISHED_READS else tool
+    for tool in [read_metrics, read_alert, list_alerts, summarize_logs, read_log_lines, check_link, recent_changes, find_runbook]
+]
 
 
 # --- Step 2.4: actions ----------------------------------------------------------------------------------------
