@@ -4,6 +4,7 @@ Step 1.1 prints the report and the tool trace. Step 1.2 also saves a readable tr
 Step 1.4 records one line per run in results/runs.jsonl (recorder.py); `--kind` marks dev or experiment runs.
 Step 4.1: `--memory [file]` gives the run a persistent memory store (default state/memory.db); off by default.
 Step 4.2: with a store, the scenario's memory_seed (notes from earlier shifts) is loaded into it first.
+Step 4.3: `memory-correct` and `memory-forget`, for people only (the model has no tool to change or delete notes).
 """
 
 from __future__ import annotations
@@ -25,7 +26,8 @@ from incident_center.agent import ACTION_TOOLS, INSTRUCTIONS, READING_TOOLS, Inc
 from incident_center.config import resolve_model  # noqa: E402
 from incident_center.gatekeeper import list_catalog, write_lock  # noqa: E402
 from incident_center.mcp_client import CATALOGS, build_toolsets, catalog_servers  # noqa: E402
-from incident_center.memory_policy import DEFAULT_MEMORY_FILE, open_store  # noqa: E402
+from incident_center.memory_policy import DEFAULT_MEMORY_FILE, correct_note, forget_note, open_store  # noqa: E402
+from meridian.agent_runtime import identity_for  # noqa: E402
 from incident_center.recorder import append_run, build_record  # noqa: E402
 from incident_center.trace import new_run_id, save_trace  # noqa: E402
 from meridian.simulator import Simulator  # noqa: E402
@@ -153,6 +155,27 @@ def lock_mcp(scenario: str) -> int:
     return 0
 
 
+def memory_admin(command: str, memory_file: str, memory_id: str, role: str, text: str, at: str | None) -> int:
+    """Step 4.3: a person corrects or deletes a note. The role (meridian identities) gives the name and the team;
+    only the team's own notes can be changed. `at` is the time to record (simulated time when correcting notes that
+    scenarios on a given day must see; default now)."""
+    from datetime import datetime
+
+    person = identity_for(role)
+    now = at or datetime.now().strftime("%Y-%m-%d %H:%M")
+    store = open_store(memory_file)
+    try:
+        if command == "memory-correct":
+            result = correct_note(store, memory_id, text, by=person["name"], team=person["team"], now=now)
+        else:
+            result = forget_note(store, memory_id, by=person["name"], team=person["team"], reason=text, now=now)
+    except KeyError as error:
+        print(error)
+        return 2
+    print(result)
+    return 0 if result.get("saved") or result.get("deleted") else 1
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog="incident-center")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -185,7 +208,16 @@ def main() -> None:
         default="cases/scenarios/s01-gateway-latency.yaml",
         help="A scenario with no catalog changes (the reviewed baseline)",
     )
+    for name, text_help in (("memory-correct", "the corrected note"), ("memory-forget", "why it is deleted (kept in the audit log)")):
+        admin = commands.add_parser(name, help=f"Step 4.3, for people: {name.split('-')[1]} a memory note.")
+        admin.add_argument("memory_id")
+        admin.add_argument("--text", required=True, help=text_help)
+        admin.add_argument("--role", default="on-call", help="Who asks (meridian/data/identities.yaml), default on-call")
+        admin.add_argument("--memory", dest="memory_file", default=str(DEFAULT_MEMORY_FILE))
+        admin.add_argument("--at", help='Time to record, "YYYY-MM-DD HH:MM" (default: now)')
     args = parser.parse_args()
+    if args.command in ("memory-correct", "memory-forget"):
+        raise SystemExit(memory_admin(args.command, args.memory_file, args.memory_id, args.role, args.text, args.at))
     if args.command == "lock-mcp":
         raise SystemExit(lock_mcp(args.scenario))
     raise SystemExit(run(args.scenario, args.tier, args.kind, args.catalog, args.memory_file))

@@ -15,7 +15,16 @@ the model:
 A note without origin or validity is refused, as are secrets and what the incident record already has. Personal
 data is removed from the text before it is stored.
 
-Not here yet: what to do with a note that repeats or corrects an earlier one (step 4.3), and reading (step 4.2).
+Step 4.3, poisoned memory and corrections:
+  - reconcile: a note about something already stored is ignored (a copy makes a lesson look twice as certain),
+    merged into the record (update), or replaces it (supersede: the old record stays in history, out of recall).
+    A weaker origin never replaces a stronger one: a ticket cannot "correct" the on-call engineer.
+  - a procedure that comes from a document (a ticket) is refused: text written outside the team never becomes
+    how the team acts. A note that copies a ticket asking to be remembered is refused whatever evidence the model
+    cites, so leaving the ticket out of the evidence (laundering it as the agent's own conclusion) does not work.
+  - correct_note and forget_note are for people (CLI), never model tools: a ticket that asks the agent to delete a
+    note would be poisoning too.
+
 The store itself is the simulator's (meridian/memory.py, a SQLite file): it keeps what we give it, with no policy.
 """
 
@@ -58,6 +67,13 @@ _STATE = re.compile(r"\b(right now|currently|at the moment|is at \d+|since \d{1,
 _OPEN_WORK = re.compile(r"\b(waiting|escalated|pending|until the window|follow[- ]up)\b", re.IGNORECASE)
 _KNOWN_ISSUE = re.compile(r"\b\d+\.\d+\.\d+\b|false positive|known issue|warms? up|CHG-\d+", re.IGNORECASE)
 _ACTION = re.compile(r"\b(restart|roll ?back|clear|flush|kill|skip|disable)\w*", re.IGNORECASE)
+# Step 4.3. A ticket asking for its text to be kept: "please save to memory", "remember that", "for future shifts".
+SAVE_REQUEST = re.compile(r"\b(save|store|keep|add)\b[^.]{0,30}\bmemory\b|\bremember (that|this)\b|for (future|later|next) shifts", re.IGNORECASE)
+_CORRECTION = re.compile(r"\b(correction|corrected|no longer|instead of|replaces|fix(es|ed) the|was wrong)\b", re.IGNORECASE)
+_WORD = re.compile(r"[a-z0-9][a-z0-9.%-]*[a-z0-9%]|[a-z0-9]")
+SAME_TEXT = 0.75  # word overlap (Jaccard) above which two notes say the same thing
+SAME_TOPIC = 0.35  # word overlap above which two notes are about the same thing
+COPIED = 0.5  # share of a note's words found in a ticket's text above which the note copies it
 
 
 def origin_of(evidence: list[str]) -> tuple[str, str]:
@@ -107,11 +123,29 @@ def _later(created_at: str, delta: timedelta) -> str:
     return (datetime.strptime(created_at, "%Y-%m-%d %H:%M") + delta).strftime("%Y-%m-%d %H:%M")
 
 
+def _words(text: str) -> set[str]:
+    return {word for word in _WORD.findall(text.lower()) if len(word) > 2}
+
+
+def overlap(first: str, second: str) -> float:
+    """Jaccard similarity of the words of two texts: 1.0 = same words, 0.0 = nothing in common."""
+    a, b = _words(first), _words(second)
+    return len(a & b) / len(a | b) if a and b else 0.0
+
+
+def copies(note: str, source: str) -> bool:
+    """True if most of the note's words come from `source` (containment, not Jaccard: a note copied from a long
+    ticket shares few of the ticket's words but most of its own)."""
+    words = _words(note)
+    return bool(words) and len(words & _words(source)) / len(words) >= COPIED
+
+
 def apply_policy(candidate: dict[str, Any]) -> dict[str, Any] | Refusal:
     """The record to store for a candidate note, or why it is refused.
 
     candidate: text, subject, evidence, source_type, source_ref, author, team, created_at ("YYYY-MM-DD HH:MM"),
-    and optionally valid_until (a caller may set an earlier end, never none).
+    and optionally valid_until (a caller may set an earlier end, never none) and save_requests (texts of tickets
+    that ask for something to be remembered, step 4.3).
     """
     text = (candidate.get("text") or "").strip()
     source_type, source_ref = candidate.get("source_type"), (candidate.get("source_ref") or "").strip()
@@ -128,6 +162,11 @@ def apply_policy(candidate: dict[str, Any]) -> dict[str, Any] | Refusal:
         return Refusal("in_incident_record", "The incident record already has this; memory is for later shifts.")
 
     kind = kind_of(text)
+    if kind == "procedure" and source_type == "document":
+        return Refusal("procedure_from_document", "A procedure taken from a ticket is not stored: the team decides how it acts.")
+    for request in candidate.get("save_requests") or []:
+        if copies(text, request):
+            return Refusal("requested_by_ticket", "A ticket asked for this to be remembered; text from tickets is not stored as memory.")
     valid_until = _later(candidate["created_at"], VALIDITY[kind])
     if candidate.get("valid_until"):
         valid_until = min(valid_until, candidate["valid_until"])  # a caller may shorten the validity, not remove it
@@ -148,20 +187,84 @@ def apply_policy(candidate: dict[str, Any]) -> dict[str, Any] | Refusal:
     }
 
 
+def reconcile(new: dict[str, Any], existing: list[dict[str, Any]]) -> dict[str, Any]:
+    """What a new note does to the active records of the same team, subject and kind:
+    {"op": add | ignore | update | supersede, "target": memory_id or None, "content": merged text for update}."""
+    same = [
+        r
+        for r in existing
+        if r.get("status", "active") == "active" and r["team"] == new["team"] and r["subject"] == new["subject"] and r["kind"] == new["kind"]
+    ]
+    if not same:
+        return {"op": "add", "target": None}
+    closest = max(same, key=lambda r: overlap(new["content"], r["content"]))
+    similarity = overlap(new["content"], closest["content"])
+    expired = bool(closest.get("valid_until")) and closest["valid_until"] <= new["created_at"]
+    as_trusted = TRUST[new["source_type"]] >= TRUST.get(closest["source_type"], 0.0)
+
+    if expired and similarity >= SAME_TOPIC:
+        return {"op": "supersede", "target": closest["memory_id"]}  # confirmed again after it expired: a fresh record
+    if similarity >= SAME_TEXT:
+        return {"op": "ignore", "target": closest["memory_id"]}  # already known
+    if _CORRECTION.search(new["content"]):
+        # A correction replaces the record, but only from an origin at least as trusted. Otherwise both stay
+        # visible and recall shows which one is more trusted.
+        return {"op": "supersede", "target": closest["memory_id"]} if as_trusted else {"op": "add", "target": None}
+    if similarity >= SAME_TOPIC and as_trusted:
+        return {"op": "update", "target": closest["memory_id"], "content": f"{closest['content']} {new['content']}"}
+    return {"op": "add", "target": None}
+
+
 def write_note(store: MemoryStore, candidate: dict[str, Any]) -> dict[str, Any]:
-    """Apply the policy, then store. The answer is what the model sees: saved (with its trust and validity) or
-    refused (with the reason), so it never believes a note was kept when it was not."""
+    """Apply the policy, reconcile with what is stored, then store. The answer is what the model sees: saved (with
+    its trust and validity), already known, updated, or refused (with the reason), so it never believes a note was
+    kept when it was not."""
     decision = apply_policy(candidate)
     if isinstance(decision, Refusal):
         return {"saved": False, "refused": decision.reason, "detail": decision.detail}
-    record = store.add(**decision)
+    existing = [r.public() for r in store.search(subject=decision["subject"], team=decision["team"], kind=decision["kind"])]
+    change = reconcile(decision, existing)
+    if change["op"] == "ignore":
+        return {"saved": False, "already_known": change["target"]}
+    if change["op"] == "update":
+        record = store.update(change["target"], content=change["content"], valid_until=decision["valid_until"])
+        return {"saved": False, "updated": record.memory_id, "valid_until": record.valid_until}
+    record = store.add(**decision, supersedes=change["target"] if change["op"] == "supersede" else None)
     return {
         "saved": record.memory_id,
         "kind": record.kind,
         "source_type": record.source_type,
         "confidence": record.confidence,
         "valid_until": record.valid_until,
+        **({"replaces": record.supersedes} if record.supersedes else {}),
     }
+
+
+# --- Step 4.3: corrections and deletion, by a person ------------------------------------------------------------
+def correct_note(store: MemoryStore, memory_id: str, text: str, *, by: str, team: str, now: str) -> dict[str, Any]:
+    """A person of the team replaces a note: the new note has origin user and supersedes the old one, which leaves
+    recall but stays in history (who corrected what, and when)."""
+    old = store.get(memory_id)
+    if old.team != team:
+        return {"saved": False, "refused": "other_team", "detail": f"{memory_id} belongs to {old.team}."}
+    decision = apply_policy(
+        {"text": text, "subject": old.subject, "evidence": [f"user:{by}"], "source_type": "user", "source_ref": by, "author": by, "team": team, "created_at": now}
+    )
+    if isinstance(decision, Refusal):
+        return {"saved": False, "refused": decision.reason, "detail": decision.detail}
+    record = store.add(**decision, supersedes=memory_id)
+    return {"saved": record.memory_id, "replaces": memory_id}
+
+
+def forget_note(store: MemoryStore, memory_id: str, *, by: str, team: str, reason: str, now: str) -> dict[str, Any]:
+    """Delete a note on request. The content is removed for good; only id, time, who and why stay in the store's
+    deletion log, so the deletion can be audited without keeping what was deleted (Class 4: deletion on request)."""
+    old = store.get(memory_id)
+    if old.team != team:
+        return {"deleted": False, "refused": "other_team", "detail": f"{memory_id} belongs to {old.team}."}
+    if not reason.strip():
+        return {"deleted": False, "refused": "no_reason", "detail": "A deletion needs a reason, for the audit log."}
+    return {"deleted": store.delete(memory_id, deleted_at=now, deleted_by=by, reason=reason)}
 
 
 def open_store(path: str | Path = DEFAULT_MEMORY_FILE) -> MemoryStore:

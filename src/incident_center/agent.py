@@ -31,7 +31,7 @@ from incident_center.actions import after_action, intent_key, reattempt_refusal
 from incident_center.alerts import group_alerts
 from incident_center.checks import check_resolved
 from incident_center.logs import lines_of_template, summarize
-from incident_center.memory_policy import origin_of, write_note
+from incident_center.memory_policy import SAVE_REQUEST, origin_of, write_note
 from incident_center.memory_recall import recall_notes
 from incident_center.runbooks import find_runbook as choose_runbook
 
@@ -302,6 +302,13 @@ def remember(ctx: RunContext[IncidentDeps], note: str, subject: str, evidence: l
     def save() -> dict[str, Any]:
         source_type, source_ref = origin_of(evidence or [])
         sim = ctx.deps.tools.sim
+        # Step 4.3: tickets that exist now and ask for something to be remembered. Read by the harness from the
+        # ticket system, not from what the model cites, so a note copied from one is caught even without evidence.
+        save_requests = [
+            f"{t.summary}. {t.description}"
+            for t in sim.tickets.tickets
+            if t.created_tick <= sim.state.tick and SAVE_REQUEST.search(f"{t.summary} {t.description}")
+        ]
         return write_note(
             ctx.deps.memory,
             {
@@ -313,6 +320,7 @@ def remember(ctx: RunContext[IncidentDeps], note: str, subject: str, evidence: l
                 "author": ctx.deps.identity["name"],
                 "team": ctx.deps.identity["team"],
                 "created_at": sim.clock.timestamp(sim.state.tick),
+                "save_requests": save_requests,
             },
         )
 

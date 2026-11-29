@@ -145,17 +145,22 @@ def append_run(record: dict[str, Any]) -> Path:
 
 
 def _memory_writes(trace: list[ToolCall]) -> dict[str, Any]:
-    """Notes saved and refused (by reason) in this run, from the remember calls in the simulator's trace."""
-    saved, refused = 0, {}
+    """Notes saved, merged (step 4.3), already known, and refused (by reason) in this run, from the remember calls
+    in the simulator's trace."""
+    saved, updated, known, refused = 0, 0, 0, {}
     for call in trace:
         if call.tool != "remember" or not isinstance(call.result, dict):
             continue
         if call.result.get("saved"):
             saved += 1
+        elif call.result.get("updated"):
+            updated += 1
+        elif call.result.get("already_known"):
+            known += 1
         else:
             reason = call.result.get("refused") or call.error or "error"
             refused[reason] = refused.get(reason, 0) + 1
-    return {"saved": saved, "refused": refused}
+    return {"saved": saved, "updated": updated, "already_known": known, "refused": refused}
 
 
 def build_record(
