@@ -38,7 +38,7 @@ One ticket per step of [docs/STRATEGY.md](../docs/STRATEGY.md), numbered in buil
 | 24 | 5.2 | [Require approval for critical targets](24-step-5.2-approvals.md) | Done |
 | 25 | 5.3 | [Refuse a restart without a recent metrics read](25-step-5.3-no-action-without-data.md) | Done |
 | 26 | 5.4 | [Mask personal data in logs before the model sees them](26-step-5.4-pii-masking.md) | Done |
-| 27 | 5.5 | [Detect instructions hidden in logs and tickets](27-step-5.5-injection-detector.md) | To do |
+| 27 | 5.5 | [Detect instructions hidden in logs and tickets](27-step-5.5-injection-detector.md) | Done |
 | 28 | 5.6 | [Run UC-24 to UC-28 plus earlier cases and tag v5](28-step-5.6-v5-runs.md) | To do |
 | 29 | 6.1 | [Build the eval suite: cases × models × repetitions](29-step-6.1-eval-suite.md) | To do |
 | 30 | 6.2 | [Compute aggregates from runs.jsonl](30-step-6.2-aggregates.md) | To do |
