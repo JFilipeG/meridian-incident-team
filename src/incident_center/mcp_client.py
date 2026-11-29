@@ -19,6 +19,10 @@ offered to the model; the review (offered and refused tools, with reasons) is re
 Step 3.4: the gatekeeper also needs the credential's scopes (scopes.py), and every server's toolset is wrapped in a
 scope check that runs on each call, so a credential rotated after the review still stops the call on our side.
 
+Step 3.5: catalog="full" offers every approved tool (lockfile and shadowing still apply; no task selection and no
+scope pre-check, the servers still enforce scopes). Only for measuring what selection saves (Class 3: tokens with
+the full catalog vs the selected tools); the agent normally runs with catalog="selected".
+
 All servers run in the same process, on the same simulator: a restart through the agent's own tool changes what
 monitoring returns. Their calls are traced like the agent's other tools (server.tool in the simulator's trace).
 """
@@ -46,14 +50,25 @@ def catalog_servers(tools: MeridianTools) -> dict[str, FastMCP]:
     return {"incidents": build_incident_server(tools), **build_servers(tools, [*CONNECTED, *extra])}
 
 
-def build_toolsets(tools: MeridianTools, native_tools: list[str]) -> tuple[list[Any], Review]:
+CATALOGS = ("selected", "full")
+
+
+def build_toolsets(tools: MeridianTools, native_tools: list[str], catalog: str = "selected") -> tuple[list[Any], Review]:
     """Toolsets with only the gatekeeper's allowed tools, prefixed with their server, and the review."""
+    if catalog not in CATALOGS:
+        raise ValueError(f"catalog must be one of {', '.join(CATALOGS)}")
     servers = catalog_servers(tools)
     described = list_described_catalog(servers)
     fingerprints = {server: {tool: fp for tool, (fp, _) in items.items()} for server, items in described.items()}
-    required = load_required_scopes()
-    granted = {server: credential_scopes(tools, server) for server in servers}
-    decision = review(fingerprints, load_lock(), load_selection("incident"), native_tools, PRIORITY, required, granted)
+    lock = load_lock()
+    if catalog == "full":
+        selection = {f"{server}.{tool}" for server, locked in lock.items() for tool in locked}
+        required, granted = None, None
+    else:
+        selection = load_selection("incident")
+        required = load_required_scopes()
+        granted = {server: credential_scopes(tools, server) for server in servers}
+    decision = review(fingerprints, lock, selection, native_tools, PRIORITY, required, granted)
     decision.approved_descriptions = {s: {t: described[s][t][1] for t in allowed} for s, allowed in decision.allowed.items()}
     toolsets = []
     for name, approved in decision.approved_descriptions.items():
@@ -63,6 +78,9 @@ def build_toolsets(tools: MeridianTools, native_tools: list[str]) -> tuple[list[
             def allow(ctx: Any, tool: Any, approved: dict[str, str] = approved) -> bool:
                 return approved.get(tool.name) == (tool.description or "")
 
+            if required is None:  # full catalog: no scope check on our side (the servers still check)
+                toolsets.append(MCPToolset(servers[name]).filtered(allow).prefixed(name))
+                continue
             # Scope check inside the prefix, so it sees the server's own tool names (add_comment, not tickets_add_comment).
             checked = ScopeCheckedToolset(
                 MCPToolset(servers[name]).filtered(allow),

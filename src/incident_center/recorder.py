@@ -112,8 +112,8 @@ def evaluate_run(sim: Simulator, trace: list[ToolCall], report: Any, input_token
     }
 
 
-def next_run_number(case: str, configuration: str, models: dict[str, str], kind: str) -> int:
-    """1 + how many runs of this case already exist with the same step, configuration, models and kind.
+def next_run_number(case: str, configuration: str, models: dict[str, str], kind: str, catalog: str | None = None) -> int:
+    """1 + how many runs of this case already exist with the same step, configuration, models, kind and catalog.
 
     So "3 runs each" is countable from the file itself, with no counter to keep in sync.
     """
@@ -123,12 +123,12 @@ def next_run_number(case: str, configuration: str, models: dict[str, str], kind:
     for line in RUNS_FILE.read_text(encoding="utf-8").splitlines():
         try:
             row = json.loads(line)
-            key = (row["case"], row["step"], row["configuration"], row["models"], row["kind"])
+            key = (row["case"], row["step"], row["configuration"], row["models"], row["kind"], row.get("catalog"))
         except (json.JSONDecodeError, KeyError, TypeError):
             # A blank or half-written line (a run killed mid-write) is skipped, not fixed: the file is never edited,
             # and one bad line must not stop every later run from recording.
             continue
-        if key == (case, STEP, configuration, models, kind):
+        if key == (case, STEP, configuration, models, kind, catalog):
             count += 1
     return count + 1
 
@@ -162,6 +162,7 @@ def build_record(
     latency_s: float,
     trace_path: Path,
     tools: dict[str, Any] | None = None,
+    catalog: str | None = None,
 ) -> dict[str, Any]:
     """Everything about one run, as one flat-ish dict. Field names stay stable: later analysis depends on them."""
     usage = usage_from_messages(messages)
@@ -184,7 +185,10 @@ def build_record(
         "instructions_hash": instructions_hash(sent_instructions(messages, instructions)),
         "case": case,
         "scenario_file": scenario_file,
-        "run_number": next_run_number(case, configuration, models, kind),
+        "run_number": next_run_number(case, configuration, models, kind, catalog),
+        # Step 3.5: which MCP tools were offered: "selected" (the task's) or "full" (every approved one, to measure
+        # what selection saves). None in runs before 3.5.
+        "catalog": catalog,
         "seed": sim.scenario.seed,
         "outcome": outcome,  # completed | no_valid_report | service_error | harness_error
         "error": _KEY_PATTERN.sub("sk-[redacted]", error) if error else None,

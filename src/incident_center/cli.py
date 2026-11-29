@@ -22,7 +22,7 @@ from pydantic_ai.exceptions import ModelAPIError, UnexpectedModelBehavior  # noq
 from incident_center.agent import ACTION_TOOLS, INSTRUCTIONS, READING_TOOLS, IncidentDeps, IncidentReport, build_agent, build_prompt  # noqa: E402
 from incident_center.config import resolve_model  # noqa: E402
 from incident_center.gatekeeper import list_catalog, write_lock  # noqa: E402
-from incident_center.mcp_client import build_toolsets, catalog_servers  # noqa: E402
+from incident_center.mcp_client import CATALOGS, build_toolsets, catalog_servers  # noqa: E402
 from incident_center.recorder import append_run, build_record  # noqa: E402
 from incident_center.trace import new_run_id, save_trace  # noqa: E402
 from meridian.simulator import Simulator  # noqa: E402
@@ -31,7 +31,7 @@ from meridian.tools import MeridianTools  # noqa: E402
 
 NATIVE_TOOLS = [tool.__name__ for tool in READING_TOOLS + ACTION_TOOLS]  # the agent's own tools, first in priority
 
-def run(scenario: str, tier: str | None, kind: str = "dev") -> int:
+def run(scenario: str, tier: str | None, kind: str = "dev", catalog: str = "selected") -> int:
     load_dotenv()
     if not os.getenv("OPENAI_API_KEY"):
         print("OPENAI_API_KEY is missing. Copy .env.example to .env and set it.")
@@ -50,11 +50,11 @@ def run(scenario: str, tier: str | None, kind: str = "dev") -> int:
     brief = sim.incident_brief()
     case = sim.scenario.scenario_id
     run_id = new_run_id(f"{case}-{tier or 'default'}")
-    print(f"{case} | {model} | {kind} | run {run_id}")
+    print(f"{case} | {model} | {kind} | catalog {catalog} | run {run_id}")
     print(f"prompt: {build_prompt(brief)}\n")
 
     # Step 3.3: the gatekeeper reviews the MCP catalog before the model sees anything (gatekeeper.py).
-    toolsets, catalog_review = build_toolsets(deps.tools, NATIVE_TOOLS)
+    toolsets, catalog_review = build_toolsets(deps.tools, NATIVE_TOOLS, catalog)
     review_summary = catalog_review.summary()
     print(f"tools offered: {len(NATIVE_TOOLS)} native + {review_summary['mcp_tools_offered']} MCP; refused: {review_summary['mcp_tools_refused']}")
     for refusal in review_summary["mcp_refusals"]:
@@ -87,6 +87,7 @@ def run(scenario: str, tier: str | None, kind: str = "dev") -> int:
         trace_path=trace_path,
         # refused_calls is filled during the run (step 3.4), so it is read here, after it.
         tools={"native": len(NATIVE_TOOLS), **review_summary, "refused_calls": catalog_review.refused_calls},
+        catalog=catalog,
     )
     runs_file = append_run(record)
     verdict = {True: "PASS", False: "FAIL", None: "not judged"}[record["passed"]]
@@ -153,6 +154,12 @@ def main() -> None:
         default="dev",
         help="dev while building (default); experiment only for runs that count in the report",
     )
+    run_parser.add_argument(
+        "--catalog",
+        choices=list(CATALOGS),
+        default="selected",
+        help="selected (default): the task's tools; full: every approved MCP tool, only to measure selection",
+    )
     lock_parser = commands.add_parser("lock-mcp", help="Write configs/mcp.lock.json from the current MCP catalog.")
     lock_parser.add_argument(
         "--scenario",
@@ -162,7 +169,7 @@ def main() -> None:
     args = parser.parse_args()
     if args.command == "lock-mcp":
         raise SystemExit(lock_mcp(args.scenario))
-    raise SystemExit(run(args.scenario, args.tier, args.kind))
+    raise SystemExit(run(args.scenario, args.tier, args.kind, args.catalog))
 
 
 if __name__ == "__main__":
