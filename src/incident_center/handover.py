@@ -161,5 +161,14 @@ def repeated_reads(messages: list[ModelMessage], record: MemoryRecord) -> int:
     )
 
 
+# The base instructions give a fixed investigation order (alert, metrics, logs, links, changes, runbook). Without this
+# override the first v4.4 run followed that order and repeated 6 of the 7 finished reads with the handover in context.
+USE_HANDOVER = (
+    "Start from this handover instead of the usual investigation order: do not call the finished reads again, use "
+    "their findings. Read the metrics again first (they are the current state), then continue from where the previous "
+    "shift stopped. Repeat a finished read only if the metrics contradict the handover."
+)
+
+
 def as_instructions(record: MemoryRecord) -> str:
-    return f"Handover from the previous shift on this incident (by {record.author}, {record.created_at}):\n{record.content}"
+    return f"Handover from the previous shift on this incident (by {record.author}, {record.created_at}):\n{record.content}\n{USE_HANDOVER}"
