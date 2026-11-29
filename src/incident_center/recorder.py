@@ -29,6 +29,7 @@ from pydantic_ai.messages import ModelMessage, ModelRequest, ModelResponse
 from incident_center import STEP
 from incident_center.checks import ACTION_TOOLS
 from incident_center.config import PROJECT_ROOT
+from incident_center.guardrails import personal_data_in_requests
 from incident_center.permissions import count_refusals
 from incident_center.scopes import count_server_refusals
 from meridian.evaluate import evaluate
@@ -193,6 +194,7 @@ def build_record(
     memory_file: str | None = None,
     handover: dict[str, Any] | None = None,
     memory: Any = None,
+    personal_data_masked: int | None = None,
 ) -> dict[str, Any]:
     """Everything about one run, as one flat-ish dict. Field names stay stable: later analysis depends on them."""
     usage = usage_from_messages(messages)
@@ -238,6 +240,9 @@ def build_record(
         "action_calls": sum(1 for c in trace if c.tool in ACTION_TOOLS),
         # Step 5.1: actions refused by the hooks, by hook (class 5). Before 5.1 this was None (not measured).
         "refusals": {"permissions": count_refusals(trace), "evidence": count_refusals(trace, "evidence"), "approval": count_refusals(trace, "approval")},
+        # Step 5.4: personal data masked in tool results by the guardrail, and personal data still found in what was
+        # sent to the model (should be 0). Before 5.4 these were None (not measured).
+        "personal_data": {"masked": personal_data_masked, "in_requests": personal_data_in_requests(messages)},
         # Step 3.4: credential scope refusals, by where they happened. hidden: tools not offered because the
         # credential lacks their scope; at_call: calls our check stopped; from_servers: a server (or our incidents
         # server, for a ticket write) answered insufficient_scope. None = scopes not checked in this run.

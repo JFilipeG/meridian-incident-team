@@ -29,7 +29,6 @@ from pathlib import Path
 from typing import Any
 
 import yaml
-from pydantic_ai.capabilities import Hooks
 from pydantic_ai.exceptions import SkipToolExecution
 
 from incident_center.config import PROJECT_ROOT
@@ -166,5 +165,3 @@ async def check_permission(ctx: Any, *, call: Any, tool_def: Any, args: dict[str
 def count_refusals(trace: list[Any], by: str = REFUSED_BY) -> int:
     return sum(1 for c in trace if isinstance(c.result, dict) and c.result.get("refused_by") == by)
 
-
-HOOKS = Hooks(before_tool_execute=check_permission)

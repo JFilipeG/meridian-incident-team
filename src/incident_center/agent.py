@@ -27,6 +27,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field, model_validator
 from pydantic_ai import Agent, ModelRetry, RunContext
+from pydantic_ai.capabilities import Hooks
 from pydantic_ai.tools import ToolDefinition
 
 from meridian.agent_runtime import identity_for
@@ -40,7 +41,8 @@ from incident_center.handover import FINISHED_READS, read_key
 from incident_center.logs import lines_of_template, summarize
 from incident_center.memory_policy import SAVE_REQUEST, origin_of, write_note
 from incident_center.memory_recall import recall_notes
-from incident_center.permissions import HOOKS, approver_for, load_approval_policy
+from incident_center.guardrails import mask_tool_result
+from incident_center.permissions import approver_for, check_permission, load_approval_policy
 from incident_center.runbooks import find_runbook as choose_runbook
 
 # Instructions say how to work, not what the answer is (the scenario's cause is never in the prompt).
@@ -82,6 +84,8 @@ class IncidentDeps:
     identity: dict[str, Any] = field(default_factory=lambda: identity_for("first-line"))
     # Step 5.2: approvals already used by an action in this run (one approval, one action).
     used_approvals: set[str] = field(default_factory=set)
+    # Step 5.4: how many personal-data items the guardrail masked in tool results this run.
+    personal_data_masked: int = 0
     # Step 4.4: the previous shift's handover on this incident, as instruction text (handover.as_instructions),
     # its finished reads ({read key: finding}), and the reads answered from it in this run.
     handover: str | None = None
@@ -440,8 +444,10 @@ def build_agent(model: str, toolsets: list[Any] | None = None) -> Agent[Incident
         deps_type=IncidentDeps,
         output_type=IncidentReport,
         instructions=INSTRUCTIONS,
-        # Step 5.1: hooks run at fixed points of every run, whatever the model decides (Class 5).
-        capabilities=[HOOKS],
+        # Hooks run at fixed points of every run, whatever the model decides (Class 5). Before a tool: may this
+        # action happen (step 5.1-5.3, permissions.py). After a tool: mask personal data before the model reads the
+        # result (step 5.4, guardrails.py).
+        capabilities=[Hooks(before_tool_execute=check_permission, after_tool_execute=mask_tool_result)],
         # Retries the model gets when a tool call or the final IncidentReport fails validation, before the run
         # fails. In this PydanticAI version one setting covers both.
         retries=2,
