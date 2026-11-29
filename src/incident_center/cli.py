@@ -59,7 +59,10 @@ def run(scenario: str, tier: str | None, kind: str = "dev", catalog: str = "sele
         # Step 4.2: notes from earlier shifts that the scenario starts with. Their ids are kept, so seeding the same
         # scenario twice into one file adds nothing the second time.
         memory.seed(sim.scenario.memory_seed)
-    deps = IncidentDeps(tools=MeridianTools(sim), component=component or None, memory=memory)
+    # Step 5.1, confused deputy (Class 5): the run acts with the rights of the person who asked (the scenario's
+    # actor), not with a privileged account of its own. The executor records that name as the actor of each action.
+    identity = identity_for(sim.scenario.actor.get("role", "first-line"))
+    deps = IncidentDeps(tools=MeridianTools(sim, actor=identity["name"]), component=component or None, memory=memory, identity=identity)
     brief = sim.incident_brief()
     case = sim.scenario.scenario_id
     run_id = new_run_id(f"{case}-{tier or 'default'}")
@@ -70,7 +73,7 @@ def run(scenario: str, tier: str | None, kind: str = "dev", catalog: str = "sele
         previous = find_handover(memory, team=deps.identity["team"], incident_id=incident_id, now=sim.clock.timestamp(sim.state.tick))
         deps.handover = as_instructions(previous) if previous else None
         deps.handover_findings = handover_findings(previous) if previous else {}
-    print(f"{case} | {model} | {kind} | catalog {catalog} | memory {memory_file or 'off'} | run {run_id}")
+    print(f"{case} | {model} | {kind} | catalog {catalog} | memory {memory_file or 'off'} | acting as {identity['name']} ({identity['role']}) | run {run_id}")
     print(f"prompt: {build_prompt(brief)}\n")
 
     # Step 3.3: the gatekeeper reviews the MCP catalog before the model sees anything (gatekeeper.py).

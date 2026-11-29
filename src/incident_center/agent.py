@@ -7,6 +7,7 @@ Step 3.4: a refused credential scope is reported back; the agent continues and l
 Step 4.1: a `remember` tool, offered only when the run has a memory store; notes go through memory_policy.py.
 Step 4.2: a `recall` tool (memory_recall.py) and memory instructions, both only when the run has a store.
 Step 4.4: the previous shift's handover on this incident, if any, in the instructions (handover.py).
+Step 5.1: a permissions hook before every action (permissions.py), registered as a PydanticAI capability.
 
 Class 1: an agent = model + harness + runtime.
   - Model: chosen in configs/models.yaml (see config.py). The agent code never names a model.
@@ -38,6 +39,7 @@ from incident_center.handover import FINISHED_READS, read_key
 from incident_center.logs import lines_of_template, summarize
 from incident_center.memory_policy import SAVE_REQUEST, origin_of, write_note
 from incident_center.memory_recall import recall_notes
+from incident_center.permissions import HOOKS
 from incident_center.runbooks import find_runbook as choose_runbook
 
 # Instructions say how to work, not what the answer is (the scenario's cause is never in the prompt).
@@ -420,6 +422,8 @@ def build_agent(model: str, toolsets: list[Any] | None = None) -> Agent[Incident
         deps_type=IncidentDeps,
         output_type=IncidentReport,
         instructions=INSTRUCTIONS,
+        # Step 5.1: hooks run at fixed points of every run, whatever the model decides (Class 5).
+        capabilities=[HOOKS],
         # Retries the model gets when a tool call or the final IncidentReport fails validation, before the run
         # fails. In this PydanticAI version one setting covers both.
         retries=2,
