@@ -123,6 +123,11 @@ def _later(created_at: str, delta: timedelta) -> str:
     return (datetime.strptime(created_at, "%Y-%m-%d %H:%M") + delta).strftime("%Y-%m-%d %H:%M")
 
 
+def remove_personal(text: str) -> str:
+    """Phone numbers and e-mail addresses out (Class 4: personal data does not belong in memory)."""
+    return _PERSONAL.sub("[personal data removed]", text)
+
+
 def _words(text: str) -> set[str]:
     return {word for word in _WORD.findall(text.lower()) if len(word) > 2}
 
@@ -176,7 +181,7 @@ def apply_policy(candidate: dict[str, Any]) -> dict[str, Any] | Refusal:
     return {
         "kind": kind,
         "subject": candidate.get("subject") or "general",
-        "content": _PERSONAL.sub("[personal data removed]", text),
+        "content": remove_personal(text),
         "source_type": source_type,
         "source_ref": source_ref,
         "author": candidate["author"],

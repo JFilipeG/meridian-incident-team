@@ -5,6 +5,7 @@ Step 1.4 records one line per run in results/runs.jsonl (recorder.py); `--kind` 
 Step 4.1: `--memory [file]` gives the run a persistent memory store (default state/memory.db); off by default.
 Step 4.2: with a store, the scenario's memory_seed (notes from earlier shifts) is loaded into it first.
 Step 4.3: `memory-correct` and `memory-forget`, for people only (the model has no tool to change or delete notes).
+Step 4.4: with a store, the run reads the incident's handover first and writes a new one when it ends.
 """
 
 from __future__ import annotations
@@ -26,6 +27,7 @@ from incident_center.agent import ACTION_TOOLS, INSTRUCTIONS, READING_TOOLS, Inc
 from incident_center.config import resolve_model  # noqa: E402
 from incident_center.gatekeeper import list_catalog, write_lock  # noqa: E402
 from incident_center.mcp_client import CATALOGS, build_toolsets, catalog_servers  # noqa: E402
+from incident_center.handover import as_instructions, find_handover, repeated_reads, write_handover  # noqa: E402
 from incident_center.memory_policy import DEFAULT_MEMORY_FILE, correct_note, forget_note, open_store  # noqa: E402
 from meridian.agent_runtime import identity_for  # noqa: E402
 from incident_center.recorder import append_run, build_record  # noqa: E402
@@ -61,6 +63,12 @@ def run(scenario: str, tier: str | None, kind: str = "dev", catalog: str = "sele
     brief = sim.incident_brief()
     case = sim.scenario.scenario_id
     run_id = new_run_id(f"{case}-{tier or 'default'}")
+    incident_id = sim.scenario.incident.get("id", case)
+    # Step 4.4: the previous shift's handover on this incident, read before the model sees anything.
+    previous = None
+    if memory is not None:
+        previous = find_handover(memory, team=deps.identity["team"], incident_id=incident_id, now=sim.clock.timestamp(sim.state.tick))
+        deps.handover = as_instructions(previous) if previous else None
     print(f"{case} | {model} | {kind} | catalog {catalog} | memory {memory_file or 'off'} | run {run_id}")
     print(f"prompt: {build_prompt(brief)}\n")
 
@@ -81,6 +89,15 @@ def run(scenario: str, tier: str | None, kind: str = "dev", catalog: str = "sele
     latency_s = time.perf_counter() - started  # wall-clock time of the agent run only (not saving or scoring)
 
     trace_path = save_trace(messages, run_id, f"{case} on {model}")
+    handover = None
+    if memory is not None:
+        # Written after every run, also a failed one: that is when the next shift most needs to know what was done.
+        written = write_handover(memory, messages=messages, report=report, sim=sim, identity=deps.identity, run_id=run_id)
+        handover = {
+            "read": previous.memory_id if previous else None,
+            "repeated_reads": repeated_reads(messages, previous) if previous else None,
+            "written": written.memory_id,
+        }
     record = build_record(
         run_id=run_id,
         kind=kind,
@@ -101,10 +118,13 @@ def run(scenario: str, tier: str | None, kind: str = "dev", catalog: str = "sele
         tools={"native": native, **review_summary, "refused_calls": catalog_review.refused_calls},
         catalog=catalog,
         memory_file=memory_file,
+        handover=handover,
     )
     runs_file = append_run(record)
     verdict = {True: "PASS", False: "FAIL", None: "not judged"}[record["passed"]]
     print(f"\n{verdict}" + (f": {record['first_failed_check']}" if record["first_failed_check"] else ""))
+    if handover:
+        print(f"handover: {handover}")
     if record["scope_refusals"]:
         print(f"scope refusals: {record['scope_refusals']}")
     print(f"trace saved: {record['trace']}")

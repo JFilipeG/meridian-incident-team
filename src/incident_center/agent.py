@@ -6,6 +6,7 @@ Step 3.2: tools from MCP servers (incidents, tickets, monitoring), passed in by 
 Step 3.4: a refused credential scope is reported back; the agent continues and lists it under escalations.
 Step 4.1: a `remember` tool, offered only when the run has a memory store; notes go through memory_policy.py.
 Step 4.2: a `recall` tool (memory_recall.py) and memory instructions, both only when the run has a store.
+Step 4.4: the previous shift's handover on this incident, if any, in the instructions (handover.py).
 
 Class 1: an agent = model + harness + runtime.
   - Model: chosen in configs/models.yaml (see config.py). The agent code never names a model.
@@ -72,6 +73,8 @@ class IncidentDeps:
     memory: MemoryStore | None = None
     # Who the agent acts as (role, name, team), from meridian/data/identities.yaml. The team owns the notes it writes.
     identity: dict[str, Any] = field(default_factory=lambda: identity_for("first-line"))
+    # Step 4.4: the previous shift's handover on this incident, as instruction text (handover.as_instructions).
+    handover: str | None = None
 
 
 class IncidentReport(BaseModel):
@@ -385,6 +388,12 @@ def build_agent(model: str, toolsets: list[Any] | None = None) -> Agent[Incident
     @agent.instructions
     def memory_rules(ctx: RunContext[IncidentDeps]) -> str:
         return MEMORY_INSTRUCTIONS if ctx.deps.memory is not None else ""
+
+    @agent.instructions
+    def previous_shift(ctx: RunContext[IncidentDeps]) -> str:
+        # Class 4: the handover is always in context (not behind a tool): the next run needs it before its first
+        # call, or it repeats the reads before it thinks to look. Empty when there is none, so other runs are unchanged.
+        return ctx.deps.handover or ""
 
     @agent.instructions
     def system_map(ctx: RunContext[IncidentDeps]) -> str:

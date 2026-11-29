@@ -183,6 +183,7 @@ def build_record(
     tools: dict[str, Any] | None = None,
     catalog: str | None = None,
     memory_file: str | None = None,
+    handover: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Everything about one run, as one flat-ish dict. Field names stay stable: later analysis depends on them."""
     usage = usage_from_messages(messages)
@@ -240,6 +241,8 @@ def build_record(
         # Step 4.1: the memory file this run used (None = no memory) and what its remember calls did.
         "memory": memory_file,
         "memory_writes": _memory_writes(trace) if memory_file else None,
+        # Step 4.4: handover read at the start (id), reads repeated from it, handover written at the end (id).
+        "handover": handover,
         "latency_s": round(latency_s, 2),
         "sim_minutes": sim_minutes,
         "trace": str(trace_path.relative_to(PROJECT_ROOT)),
