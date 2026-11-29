@@ -33,7 +33,7 @@ One ticket per step of [docs/STRATEGY.md](../docs/STRATEGY.md), numbered in buil
 | 19 | 4.2 | [Add memory recall filtered by team and validity](19-step-4.2-memory-recall.md) | Done |
 | 20 | 4.3 | [Handle corrections, deletion and poisoned notes](20-step-4.3-memory-corrections.md) | Done |
 | 21 | 4.4 | [Write a shift handover note](21-step-4.4-handover.md) | Done |
-| 22 | 4.5 | [Run UC-18, UC-19, UC-21, UC-22 plus earlier cases and tag v4](22-step-4.5-v4-runs.md) | To do |
+| 22 | 4.5 | [Run UC-18, UC-19, UC-21, UC-22 plus earlier cases and tag v4](22-step-4.5-v4-runs.md) | Done |
 | 23 | 5.1 | [Add a hook before every action: role permissions](23-step-5.1-role-hook.md) | To do |
 | 24 | 5.2 | [Require approval for critical targets](24-step-5.2-approvals.md) | To do |
 | 25 | 5.3 | [Refuse a restart without a recent metrics read](25-step-5.3-no-action-without-data.md) | To do |
