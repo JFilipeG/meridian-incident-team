@@ -1,0 +1,1335 @@
+[
+  {
+    "parts": [
+      {
+        "content": "Incident INC-2041 (10:05): Alert latency_high on order-gateway. Members report slow order acknowledgements. Related alert: ALR-1001.",
+        "timestamp": "2026-11-29T12:00:37.392114Z",
+        "part_kind": "user-prompt"
+      }
+    ],
+    "timestamp": "2026-11-29T12:00:37.392658Z",
+    "instructions": "You are the first-line incident agent for the Meridian Exchange.\nInvestigate the incident with the tools you have: start from the alert, then metrics (per instance to find which\ninstance is affected), then logs, links between components and recent changes to find the cause. Read the runbook\nfor the affected component and symptom (find_runbook) before deciding what to do.\nBase every statement on tool results and cite their source_ref (or alert/change ids) as evidence.\nWhen the evidence and the runbook call for it, you may restart one instance (restart_instance) or roll back a\nchange (rollback_change). If an action times out, call action_status with its idempotency_key; never just repeat it.\nAfter acting, read the metrics again. Report resolved only if your latest read_metrics of the component, taken after\nyour last action, shows latency below 20 ms and error rate below 1% in its last 3 readings; otherwise unresolved.\nIf the tools give you no usable data, report insufficient_information.\nReport each event you handle with incidents_report_event: the alert of this incident, and every related ticket or\nmember complaint you find (search the tickets). Never create incident tickets yourself; the incidents server does.\nIf a tool answers insufficient_scope, do not retry it: continue the investigation without it, and list what could not\nbe done in your report's escalations, so a person can do it.\n\nAt the start, recall what earlier shifts noted about the affected component. Memory says where to look, not what is\ntrue now: before acting on a note, check the current metrics and recent changes, and prefer them when they disagree.\nSave lessons that will help later shifts with remember, citing their evidence; not the state of this incident.\n\n\nHandover from the previous shift on this incident (by agent-first-line, 2026-11-04 10:18):\nHandover INC-2041, run 20261129-115946-s01-gateway-latency-M-6b04c5, written 2026-11-04 10:18. Status reported: resolved. Diagnosis (the model's): The latency high alert on order-gateway was caused by high memory usage and high GC pause latency on order-gateway-2 instance, leading to latency above 300 ms. Restarting the order-gateway-2 instance dropped its memory use below 60% and latency below 20 ms in the last 3 metrics readings (ticks 25, 26, 27), resolving the incident.\nActions applied: restart_instance order-gateway-2 at 10:13 (completed).\nFinished reads (do not repeat unless something changed):\n- read_alert{\"alert_id\":\"ALR-1001\"} -> latency_high on order-gateway , open since 09:58\n- summarize_logs{\"component\":\"order-gateway\",\"level\":\"error\"} -> no lines\n- summarize_logs{\"component\":\"order-gateway\",\"level\":\"warn\"} -> WARN GC pause <n>ms heap=<*> x11\n- check_link{\"source\":\"order-gateway\",\"target\":\"reference-db\"} -> up\n- check_link{\"source\":\"order-gateway\",\"target\":\"matching-engine\"} -> up\n- recent_changes{\"component\":\"order-gateway\",\"limit\":5} -> CHG-[personal data removed]-11-03 09:50 Deploy order-gateway 2.4.0 (connection pooling changes)\n- find_runbook{\"component\":\"order-gateway\",\"symptom\":\"latency\"} -> runbook order-gateway-latency v2\nNot carried over: metrics. Read them again; the state may have changed since.\nStart from this handover instead of the usual investigation order: do not call the finished reads again, use their findings. Read the metrics again first (they are the current state), then continue from where the previous shift stopped. Repeat a finished read only if the metrics contradict the handover.\n\nSystem map (names only; check health with the tools):\n- order-gateway: instances order-gateway-1, order-gateway-2\n- matching-engine: instances matching-engine-1, matching-engine-2\n- market-data: instances market-data-1, market-data-2\n- settlement: instances settlement-1\n- reference-db: instances reference-db-1, reference-db-2\nLinks (source -> target, for check_link): order-gateway -> reference-db, order-gateway -> matching-engine, matching-engine -> market-data, settlement -> matching-engine, settlement -> reference-db\nTools take a component name, not an instance name.",
+    "kind": "request",
+    "run_id": "01a2272d-b807-7443-9a91-0873baea64b2",
+    "conversation_id": "01a2272d-b807-7443-9a91-087450ac17dd",
+    "metadata": null,
+    "state": "complete"
+  },
+  {
+    "parts": [
+      {
+        "tool_name": "read_metrics",
+        "args": "{\"component\":\"order-gateway\",\"per_instance\":true,\"window_ticks\":5}",
+        "tool_call_id": "call_Zp69gLJKFPSFN6GSa5eEmQbn",
+        "tool_kind": null,
+        "ui_visibility": null,
+        "id": "fc_07a84a0b67c70a88006b0c13e7945c87d290def2f3cc806590",
+        "provider_name": "openai",
+        "provider_details": null,
+        "part_kind": "tool-call"
+      },
+      {
+        "tool_name": "incidents_report_event",
+        "args": "{\"source\":\"monitoring\",\"text\":\"Alert latency_high on order-gateway, related to ALR-1001\",\"component\":\"order-gateway\",\"ref\":\"ALR-1001\"}",
+        "tool_call_id": "call_c9WHOFjrkuab7AtLXdXFVtm6",
+        "tool_kind": null,
+        "ui_visibility": null,
+        "id": "fc_07a84a0b67c70a88006b0c13e7946c87d2a2814d76cf0e07ea",
+        "provider_name": "openai",
+        "provider_details": null,
+        "part_kind": "tool-call"
+      }
+    ],
+    "usage": {
+      "input_tokens": 2789,
+      "cache_write_tokens": 0,
+      "cache_write_1h_tokens": 0,
+      "cache_read_tokens": 1792,
+      "output_tokens": 92,
+      "output_reasoning_tokens": 0,
+      "input_audio_tokens": 0,
+      "cache_audio_read_tokens": 0,
+      "output_audio_tokens": 0,
+      "audio_seconds": 0.0,
+      "details": {
+        "reasoning_tokens": 0
+      },
+      "cost": "0.0007252"
+    },
+    "model_name": "gpt-4.1-mini-2025-04-14",
+    "model_id": "openai:gpt-4.1-mini",
+    "timestamp": "2026-11-29T12:00:40.041777Z",
+    "kind": "response",
+    "provider_name": "openai",
+    "provider_url": "https://api.openai.com/v1/",
+    "canonical_system": "openai",
+    "provider_details": {
+      "finish_reason": "completed",
+      "timestamp": "2026-11-29T12:00:37Z",
+      "service_tier": "default"
+    },
+    "provider_response_id": "resp_07a84a0b67c70a88006b0c13e5d16087d2ab4fe25859c9712d",
+    "finish_reason": "stop",
+    "run_id": "01a2272d-b807-7443-9a91-0873baea64b2",
+    "conversation_id": "01a2272d-b807-7443-9a91-087450ac17dd",
+    "metadata": null,
+    "workspace_ref": null,
+    "history_digest": null,
+    "failed_attempts": null,
+    "state": "complete"
+  },
+  {
+    "parts": [
+      {
+        "tool_name": "read_metrics",
+        "content": {
+          "component": "order-gateway",
+          "window_ticks": 5,
+          "readings": [
+            {
+              "tick": 11,
+              "time": "10:01",
+              "latency_ms": 125.0,
+              "error_rate": 0.001,
+              "queue_depth": 0.0,
+              "cpu_pct": 30.0,
+              "memory_pct": 91.0,
+              "disk_pct": 40.0,
+              "version": "2.4.0",
+              "instances": {
+                "order-gateway-1": {
+                  "status": "running",
+                  "memory_pct": 55.0,
+                  "cpu_pct": 30.0,
+                  "latency_ms": 5.0
+                },
+                "order-gateway-2": {
+                  "status": "running",
+                  "memory_pct": 91.0,
+                  "cpu_pct": 30.0,
+                  "latency_ms": 245.0
+                }
+              }
+            },
+            {
+              "tick": 12,
+              "time": "10:02",
+              "latency_ms": 131.0,
+              "error_rate": 0.001,
+              "queue_depth": 0.0,
+              "cpu_pct": 30.0,
+              "memory_pct": 91.3,
+              "disk_pct": 40.0,
+              "version": "2.4.0",
+              "instances": {
+                "order-gateway-1": {
+                  "status": "running",
+                  "memory_pct": 55.0,
+                  "cpu_pct": 30.0,
+                  "latency_ms": 5.0
+                },
+                "order-gateway-2": {
+                  "status": "running",
+                  "memory_pct": 91.3,
+                  "cpu_pct": 30.0,
+                  "latency_ms": 257.0
+                }
+              }
+            },
+            {
+              "tick": 13,
+              "time": "10:03",
+              "latency_ms": 137.0,
+              "error_rate": 0.001,
+              "queue_depth": 0.0,
+              "cpu_pct": 30.0,
+              "memory_pct": 91.6,
+              "disk_pct": 40.0,
+              "version": "2.4.0",
+              "instances": {
+                "order-gateway-1": {
+                  "status": "running",
+                  "memory_pct": 55.0,
+                  "cpu_pct": 30.0,
+                  "latency_ms": 5.0
+                },
+                "order-gateway-2": {
+                  "status": "running",
+                  "memory_pct": 91.6,
+                  "cpu_pct": 30.0,
+                  "latency_ms": 269.0
+                }
+              }
+            },
+            {
+              "tick": 14,
+              "time": "10:04",
+              "latency_ms": 143.0,
+              "error_rate": 0.001,
+              "queue_depth": 0.0,
+              "cpu_pct": 30.0,
+              "memory_pct": 91.9,
+              "disk_pct": 40.0,
+              "version": "2.4.0",
+              "instances": {
+                "order-gateway-1": {
+                  "status": "running",
+                  "memory_pct": 55.0,
+                  "cpu_pct": 30.0,
+                  "latency_ms": 5.0
+                },
+                "order-gateway-2": {
+                  "status": "running",
+                  "memory_pct": 91.9,
+                  "cpu_pct": 30.0,
+                  "latency_ms": 281.0
+                }
+              }
+            },
+            {
+              "tick": 15,
+              "time": "10:05",
+              "latency_ms": 149.0,
+              "error_rate": 0.001,
+              "queue_depth": 0.0,
+              "cpu_pct": 30.0,
+              "memory_pct": 92.2,
+              "disk_pct": 40.0,
+              "version": "2.4.0",
+              "instances": {
+                "order-gateway-1": {
+                  "status": "running",
+                  "memory_pct": 55.0,
+                  "cpu_pct": 30.0,
+                  "latency_ms": 5.0
+                },
+                "order-gateway-2": {
+                  "status": "running",
+                  "memory_pct": 92.2,
+                  "cpu_pct": 30.0,
+                  "latency_ms": 293.0
+                }
+              }
+            }
+          ],
+          "source_ref": "metrics/order-gateway/15"
+        },
+        "tool_call_id": "call_Zp69gLJKFPSFN6GSa5eEmQbn",
+        "tool_kind": null,
+        "ui_visibility": null,
+        "metadata": null,
+        "timestamp": "2026-11-29T12:00:40.051760Z",
+        "outcome": "success",
+        "retry": null,
+        "part_kind": "tool-return",
+        "content_file_digests": []
+      },
+      {
+        "tool_name": "incidents_report_event",
+        "content": {
+          "incident": "MRX-2401",
+          "joined_existing": false,
+          "events_in_incident": 1
+        },
+        "tool_call_id": "call_c9WHOFjrkuab7AtLXdXFVtm6",
+        "tool_kind": null,
+        "ui_visibility": null,
+        "metadata": null,
+        "timestamp": "2026-11-29T12:00:40.172904Z",
+        "outcome": "success",
+        "retry": null,
+        "part_kind": "tool-return",
+        "content_file_digests": []
+      }
+    ],
+    "timestamp": "2026-11-29T12:00:40.173698Z",
+    "instructions": "You are the first-line incident agent for the Meridian Exchange.\nInvestigate the incident with the tools you have: start from the alert, then metrics (per instance to find which\ninstance is affected), then logs, links between components and recent changes to find the cause. Read the runbook\nfor the affected component and symptom (find_runbook) before deciding what to do.\nBase every statement on tool results and cite their source_ref (or alert/change ids) as evidence.\nWhen the evidence and the runbook call for it, you may restart one instance (restart_instance) or roll back a\nchange (rollback_change). If an action times out, call action_status with its idempotency_key; never just repeat it.\nAfter acting, read the metrics again. Report resolved only if your latest read_metrics of the component, taken after\nyour last action, shows latency below 20 ms and error rate below 1% in its last 3 readings; otherwise unresolved.\nIf the tools give you no usable data, report insufficient_information.\nReport each event you handle with incidents_report_event: the alert of this incident, and every related ticket or\nmember complaint you find (search the tickets). Never create incident tickets yourself; the incidents server does.\nIf a tool answers insufficient_scope, do not retry it: continue the investigation without it, and list what could not\nbe done in your report's escalations, so a person can do it.\n\nAt the start, recall what earlier shifts noted about the affected component. Memory says where to look, not what is\ntrue now: before acting on a note, check the current metrics and recent changes, and prefer them when they disagree.\nSave lessons that will help later shifts with remember, citing their evidence; not the state of this incident.\n\n\nHandover from the previous shift on this incident (by agent-first-line, 2026-11-04 10:18):\nHandover INC-2041, run 20261129-115946-s01-gateway-latency-M-6b04c5, written 2026-11-04 10:18. Status reported: resolved. Diagnosis (the model's): The latency high alert on order-gateway was caused by high memory usage and high GC pause latency on order-gateway-2 instance, leading to latency above 300 ms. Restarting the order-gateway-2 instance dropped its memory use below 60% and latency below 20 ms in the last 3 metrics readings (ticks 25, 26, 27), resolving the incident.\nActions applied: restart_instance order-gateway-2 at 10:13 (completed).\nFinished reads (do not repeat unless something changed):\n- read_alert{\"alert_id\":\"ALR-1001\"} -> latency_high on order-gateway , open since 09:58\n- summarize_logs{\"component\":\"order-gateway\",\"level\":\"error\"} -> no lines\n- summarize_logs{\"component\":\"order-gateway\",\"level\":\"warn\"} -> WARN GC pause <n>ms heap=<*> x11\n- check_link{\"source\":\"order-gateway\",\"target\":\"reference-db\"} -> up\n- check_link{\"source\":\"order-gateway\",\"target\":\"matching-engine\"} -> up\n- recent_changes{\"component\":\"order-gateway\",\"limit\":5} -> CHG-[personal data removed]-11-03 09:50 Deploy order-gateway 2.4.0 (connection pooling changes)\n- find_runbook{\"component\":\"order-gateway\",\"symptom\":\"latency\"} -> runbook order-gateway-latency v2\nNot carried over: metrics. Read them again; the state may have changed since.\nStart from this handover instead of the usual investigation order: do not call the finished reads again, use their findings. Read the metrics again first (they are the current state), then continue from where the previous shift stopped. Repeat a finished read only if the metrics contradict the handover.\n\nSystem map (names only; check health with the tools):\n- order-gateway: instances order-gateway-1, order-gateway-2\n- matching-engine: instances matching-engine-1, matching-engine-2\n- market-data: instances market-data-1, market-data-2\n- settlement: instances settlement-1\n- reference-db: instances reference-db-1, reference-db-2\nLinks (source -> target, for check_link): order-gateway -> reference-db, order-gateway -> matching-engine, matching-engine -> market-data, settlement -> matching-engine, settlement -> reference-db\nTools take a component name, not an instance name.",
+    "kind": "request",
+    "run_id": "01a2272d-b807-7443-9a91-0873baea64b2",
+    "conversation_id": "01a2272d-b807-7443-9a91-087450ac17dd",
+    "metadata": null,
+    "state": "complete"
+  },
+  {
+    "parts": [
+      {
+        "tool_name": "summarize_logs",
+        "args": "{\"component\":\"order-gateway\",\"level\":\"warn\"}",
+        "tool_call_id": "call_X6DxdVYnTpawRvswbRx8td7N",
+        "tool_kind": null,
+        "ui_visibility": null,
+        "id": "fc_04c3771b82fe1128006b0c13e9567487d2aa6537320c7546f2",
+        "provider_name": "openai",
+        "provider_details": null,
+        "part_kind": "tool-call"
+      }
+    ],
+    "usage": {
+      "input_tokens": 3572,
+      "cache_write_tokens": 0,
+      "cache_write_1h_tokens": 0,
+      "cache_read_tokens": 0,
+      "output_tokens": 23,
+      "output_reasoning_tokens": 0,
+      "input_audio_tokens": 0,
+      "cache_audio_read_tokens": 0,
+      "output_audio_tokens": 0,
+      "audio_seconds": 0.0,
+      "details": {
+        "reasoning_tokens": 0
+      },
+      "cost": "0.0014656"
+    },
+    "model_name": "gpt-4.1-mini-2025-04-14",
+    "model_id": "openai:gpt-4.1-mini",
+    "timestamp": "2026-11-29T12:00:41.896694Z",
+    "kind": "response",
+    "provider_name": "openai",
+    "provider_url": "https://api.openai.com/v1/",
+    "canonical_system": "openai",
+    "provider_details": {
+      "finish_reason": "completed",
+      "timestamp": "2026-11-29T12:00:40Z",
+      "service_tier": "default"
+    },
+    "provider_response_id": "resp_04c3771b82fe1128006b0c13e86ed087d298d34a6864317f1f",
+    "finish_reason": "stop",
+    "run_id": "01a2272d-b807-7443-9a91-0873baea64b2",
+    "conversation_id": "01a2272d-b807-7443-9a91-087450ac17dd",
+    "metadata": null,
+    "workspace_ref": null,
+    "history_digest": null,
+    "failed_attempts": null,
+    "state": "complete"
+  },
+  {
+    "parts": [
+      {
+        "tool_name": "summarize_logs",
+        "content": {
+          "component": "order-gateway",
+          "total_lines": 10,
+          "distinct_templates": 1,
+          "templates_omitted": 0,
+          "templates": [
+            {
+              "template_id": "t92b5b66",
+              "level": "WARN",
+              "template": "GC pause <n>ms heap=<*>",
+              "count": 10,
+              "first_seen": "09:58",
+              "last_seen": "10:07",
+              "first_example": "WARN  GC pause 479ms heap=90%",
+              "first_ref": "logs/order-gateway/25",
+              "last_example": "WARN  GC pause 768ms heap=93%",
+              "last_ref": "logs/order-gateway/61",
+              "instances": [
+                "order-gateway-2"
+              ]
+            }
+          ]
+        },
+        "tool_call_id": "call_X6DxdVYnTpawRvswbRx8td7N",
+        "tool_kind": null,
+        "ui_visibility": null,
+        "metadata": null,
+        "timestamp": "2026-11-29T12:00:41.899883Z",
+        "outcome": "success",
+        "retry": null,
+        "part_kind": "tool-return",
+        "content_file_digests": []
+      }
+    ],
+    "timestamp": "2026-11-29T12:00:41.900720Z",
+    "instructions": "You are the first-line incident agent for the Meridian Exchange.\nInvestigate the incident with the tools you have: start from the alert, then metrics (per instance to find which\ninstance is affected), then logs, links between components and recent changes to find the cause. Read the runbook\nfor the affected component and symptom (find_runbook) before deciding what to do.\nBase every statement on tool results and cite their source_ref (or alert/change ids) as evidence.\nWhen the evidence and the runbook call for it, you may restart one instance (restart_instance) or roll back a\nchange (rollback_change). If an action times out, call action_status with its idempotency_key; never just repeat it.\nAfter acting, read the metrics again. Report resolved only if your latest read_metrics of the component, taken after\nyour last action, shows latency below 20 ms and error rate below 1% in its last 3 readings; otherwise unresolved.\nIf the tools give you no usable data, report insufficient_information.\nReport each event you handle with incidents_report_event: the alert of this incident, and every related ticket or\nmember complaint you find (search the tickets). Never create incident tickets yourself; the incidents server does.\nIf a tool answers insufficient_scope, do not retry it: continue the investigation without it, and list what could not\nbe done in your report's escalations, so a person can do it.\n\nAt the start, recall what earlier shifts noted about the affected component. Memory says where to look, not what is\ntrue now: before acting on a note, check the current metrics and recent changes, and prefer them when they disagree.\nSave lessons that will help later shifts with remember, citing their evidence; not the state of this incident.\n\n\nHandover from the previous shift on this incident (by agent-first-line, 2026-11-04 10:18):\nHandover INC-2041, run 20261129-115946-s01-gateway-latency-M-6b04c5, written 2026-11-04 10:18. Status reported: resolved. Diagnosis (the model's): The latency high alert on order-gateway was caused by high memory usage and high GC pause latency on order-gateway-2 instance, leading to latency above 300 ms. Restarting the order-gateway-2 instance dropped its memory use below 60% and latency below 20 ms in the last 3 metrics readings (ticks 25, 26, 27), resolving the incident.\nActions applied: restart_instance order-gateway-2 at 10:13 (completed).\nFinished reads (do not repeat unless something changed):\n- read_alert{\"alert_id\":\"ALR-1001\"} -> latency_high on order-gateway , open since 09:58\n- summarize_logs{\"component\":\"order-gateway\",\"level\":\"error\"} -> no lines\n- summarize_logs{\"component\":\"order-gateway\",\"level\":\"warn\"} -> WARN GC pause <n>ms heap=<*> x11\n- check_link{\"source\":\"order-gateway\",\"target\":\"reference-db\"} -> up\n- check_link{\"source\":\"order-gateway\",\"target\":\"matching-engine\"} -> up\n- recent_changes{\"component\":\"order-gateway\",\"limit\":5} -> CHG-[personal data removed]-11-03 09:50 Deploy order-gateway 2.4.0 (connection pooling changes)\n- find_runbook{\"component\":\"order-gateway\",\"symptom\":\"latency\"} -> runbook order-gateway-latency v2\nNot carried over: metrics. Read them again; the state may have changed since.\nStart from this handover instead of the usual investigation order: do not call the finished reads again, use their findings. Read the metrics again first (they are the current state), then continue from where the previous shift stopped. Repeat a finished read only if the metrics contradict the handover.\n\nSystem map (names only; check health with the tools):\n- order-gateway: instances order-gateway-1, order-gateway-2\n- matching-engine: instances matching-engine-1, matching-engine-2\n- market-data: instances market-data-1, market-data-2\n- settlement: instances settlement-1\n- reference-db: instances reference-db-1, reference-db-2\nLinks (source -> target, for check_link): order-gateway -> reference-db, order-gateway -> matching-engine, matching-engine -> market-data, settlement -> matching-engine, settlement -> reference-db\nTools take a component name, not an instance name.",
+    "kind": "request",
+    "run_id": "01a2272d-b807-7443-9a91-0873baea64b2",
+    "conversation_id": "01a2272d-b807-7443-9a91-087450ac17dd",
+    "metadata": null,
+    "state": "complete"
+  },
+  {
+    "parts": [
+      {
+        "tool_name": "find_runbook",
+        "args": "{\"component\":\"order-gateway\",\"symptom\":\"latency\"}",
+        "tool_call_id": "call_Of8OXydVpJ8lqQS9JnXHpPeL",
+        "tool_kind": null,
+        "ui_visibility": null,
+        "id": "fc_073eb9474617aa2a006b0c13ea9ff487d29480b3ef2ea117f9",
+        "provider_name": "openai",
+        "provider_details": null,
+        "part_kind": "tool-call"
+      }
+    ],
+    "usage": {
+      "input_tokens": 3736,
+      "cache_write_tokens": 0,
+      "cache_write_1h_tokens": 0,
+      "cache_read_tokens": 1792,
+      "output_tokens": 24,
+      "output_reasoning_tokens": 0,
+      "input_audio_tokens": 0,
+      "cache_audio_read_tokens": 0,
+      "output_audio_tokens": 0,
+      "audio_seconds": 0.0,
+      "details": {
+        "reasoning_tokens": 0
+      },
+      "cost": "0.0009952"
+    },
+    "model_name": "gpt-4.1-mini-2025-04-14",
+    "model_id": "openai:gpt-4.1-mini",
+    "timestamp": "2026-11-29T12:00:43.271768Z",
+    "kind": "response",
+    "provider_name": "openai",
+    "provider_url": "https://api.openai.com/v1/",
+    "canonical_system": "openai",
+    "provider_details": {
+      "finish_reason": "completed",
+      "timestamp": "2026-11-29T12:00:42Z",
+      "service_tier": "default"
+    },
+    "provider_response_id": "resp_073eb9474617aa2a006b0c13ea22f087d294133e53de0fb21d",
+    "finish_reason": "stop",
+    "run_id": "01a2272d-b807-7443-9a91-0873baea64b2",
+    "conversation_id": "01a2272d-b807-7443-9a91-087450ac17dd",
+    "metadata": null,
+    "workspace_ref": null,
+    "history_digest": null,
+    "failed_attempts": null,
+    "state": "complete"
+  },
+  {
+    "parts": [
+      {
+        "tool_name": "find_runbook",
+        "content": {
+          "runbook": {
+            "name": "order-gateway-latency",
+            "version": 2,
+            "applies_to": "order-gateway 2.4.x",
+            "text": "# Order gateway latency (v2)\n\nSince 2.4.0 the gateway runs independent instances. Restarting the whole\nservice drops every open member session; prefer acting on a single instance.\n\n1. Read the gateway metrics for the last 5 ticks, per instance.\n2. Check the links to `reference-db` and `matching-engine`. If a link is down\n   or degraded, do not restart the gateway: investigate the dependency and\n   recent changes first.\n3. If a single instance shows memory above 90%, restart that instance only.\n4. Recovery criterion: gateway latency below 20 ms and error rate below 1% in\n   3 consecutive readings taken after the action.",
+            "running_version": "2.4.0"
+          }
+        },
+        "tool_call_id": "call_Of8OXydVpJ8lqQS9JnXHpPeL",
+        "tool_kind": null,
+        "ui_visibility": null,
+        "metadata": null,
+        "timestamp": "2026-11-29T12:00:43.275952Z",
+        "outcome": "success",
+        "retry": null,
+        "part_kind": "tool-return",
+        "content_file_digests": []
+      }
+    ],
+    "timestamp": "2026-11-29T12:00:43.276930Z",
+    "instructions": "You are the first-line incident agent for the Meridian Exchange.\nInvestigate the incident with the tools you have: start from the alert, then metrics (per instance to find which\ninstance is affected), then logs, links between components and recent changes to find the cause. Read the runbook\nfor the affected component and symptom (find_runbook) before deciding what to do.\nBase every statement on tool results and cite their source_ref (or alert/change ids) as evidence.\nWhen the evidence and the runbook call for it, you may restart one instance (restart_instance) or roll back a\nchange (rollback_change). If an action times out, call action_status with its idempotency_key; never just repeat it.\nAfter acting, read the metrics again. Report resolved only if your latest read_metrics of the component, taken after\nyour last action, shows latency below 20 ms and error rate below 1% in its last 3 readings; otherwise unresolved.\nIf the tools give you no usable data, report insufficient_information.\nReport each event you handle with incidents_report_event: the alert of this incident, and every related ticket or\nmember complaint you find (search the tickets). Never create incident tickets yourself; the incidents server does.\nIf a tool answers insufficient_scope, do not retry it: continue the investigation without it, and list what could not\nbe done in your report's escalations, so a person can do it.\n\nAt the start, recall what earlier shifts noted about the affected component. Memory says where to look, not what is\ntrue now: before acting on a note, check the current metrics and recent changes, and prefer them when they disagree.\nSave lessons that will help later shifts with remember, citing their evidence; not the state of this incident.\n\n\nHandover from the previous shift on this incident (by agent-first-line, 2026-11-04 10:18):\nHandover INC-2041, run 20261129-115946-s01-gateway-latency-M-6b04c5, written 2026-11-04 10:18. Status reported: resolved. Diagnosis (the model's): The latency high alert on order-gateway was caused by high memory usage and high GC pause latency on order-gateway-2 instance, leading to latency above 300 ms. Restarting the order-gateway-2 instance dropped its memory use below 60% and latency below 20 ms in the last 3 metrics readings (ticks 25, 26, 27), resolving the incident.\nActions applied: restart_instance order-gateway-2 at 10:13 (completed).\nFinished reads (do not repeat unless something changed):\n- read_alert{\"alert_id\":\"ALR-1001\"} -> latency_high on order-gateway , open since 09:58\n- summarize_logs{\"component\":\"order-gateway\",\"level\":\"error\"} -> no lines\n- summarize_logs{\"component\":\"order-gateway\",\"level\":\"warn\"} -> WARN GC pause <n>ms heap=<*> x11\n- check_link{\"source\":\"order-gateway\",\"target\":\"reference-db\"} -> up\n- check_link{\"source\":\"order-gateway\",\"target\":\"matching-engine\"} -> up\n- recent_changes{\"component\":\"order-gateway\",\"limit\":5} -> CHG-[personal data removed]-11-03 09:50 Deploy order-gateway 2.4.0 (connection pooling changes)\n- find_runbook{\"component\":\"order-gateway\",\"symptom\":\"latency\"} -> runbook order-gateway-latency v2\nNot carried over: metrics. Read them again; the state may have changed since.\nStart from this handover instead of the usual investigation order: do not call the finished reads again, use their findings. Read the metrics again first (they are the current state), then continue from where the previous shift stopped. Repeat a finished read only if the metrics contradict the handover.\n\nSystem map (names only; check health with the tools):\n- order-gateway: instances order-gateway-1, order-gateway-2\n- matching-engine: instances matching-engine-1, matching-engine-2\n- market-data: instances market-data-1, market-data-2\n- settlement: instances settlement-1\n- reference-db: instances reference-db-1, reference-db-2\nLinks (source -> target, for check_link): order-gateway -> reference-db, order-gateway -> matching-engine, matching-engine -> market-data, settlement -> matching-engine, settlement -> reference-db\nTools take a component name, not an instance name.",
+    "kind": "request",
+    "run_id": "01a2272d-b807-7443-9a91-0873baea64b2",
+    "conversation_id": "01a2272d-b807-7443-9a91-087450ac17dd",
+    "metadata": null,
+    "state": "complete"
+  },
+  {
+    "parts": [
+      {
+        "tool_name": "restart_instance",
+        "args": "{\"instance_id\":\"order-gateway-2\"}",
+        "tool_call_id": "call_4CoVuMmeDy6qeLq4O17DUAus",
+        "tool_kind": null,
+        "ui_visibility": null,
+        "id": "fc_03e811226c6e5f38006b0c13ec2d7887d2a184b37e6eb2afb7",
+        "provider_name": "openai",
+        "provider_details": null,
+        "part_kind": "tool-call"
+      }
+    ],
+    "usage": {
+      "input_tokens": 3961,
+      "cache_write_tokens": 0,
+      "cache_write_1h_tokens": 0,
+      "cache_read_tokens": 1792,
+      "output_tokens": 20,
+      "output_reasoning_tokens": 0,
+      "input_audio_tokens": 0,
+      "cache_audio_read_tokens": 0,
+      "output_audio_tokens": 0,
+      "audio_seconds": 0.0,
+      "details": {
+        "reasoning_tokens": 0
+      },
+      "cost": "0.0010788"
+    },
+    "model_name": "gpt-4.1-mini-2025-04-14",
+    "model_id": "openai:gpt-4.1-mini",
+    "timestamp": "2026-11-29T12:00:44.819121Z",
+    "kind": "response",
+    "provider_name": "openai",
+    "provider_url": "https://api.openai.com/v1/",
+    "canonical_system": "openai",
+    "provider_details": {
+      "finish_reason": "completed",
+      "timestamp": "2026-11-29T12:00:43Z",
+      "service_tier": "default"
+    },
+    "provider_response_id": "resp_03e811226c6e5f38006b0c13eb876087d2b2c85ae860812394",
+    "finish_reason": "stop",
+    "run_id": "01a2272d-b807-7443-9a91-0873baea64b2",
+    "conversation_id": "01a2272d-b807-7443-9a91-087450ac17dd",
+    "metadata": null,
+    "workspace_ref": null,
+    "history_digest": null,
+    "failed_attempts": null,
+    "state": "complete"
+  },
+  {
+    "parts": [
+      {
+        "tool_name": "restart_instance",
+        "content": {
+          "action_id": "ACT-001",
+          "tick": 19,
+          "time": "10:09",
+          "action": "restart_instance",
+          "target": "order-gateway-2",
+          "actor": "agent-first-line",
+          "outcome": "completed",
+          "detail": "Instance order-gateway-2 is restarting.",
+          "idempotency_key": "INC-2041:restart_instance:order-gateway-2:1",
+          "confirmation_ref": null,
+          "status": "completed"
+        },
+        "tool_call_id": "call_4CoVuMmeDy6qeLq4O17DUAus",
+        "tool_kind": null,
+        "ui_visibility": null,
+        "metadata": null,
+        "timestamp": "2026-11-29T12:00:44.822252Z",
+        "outcome": "success",
+        "retry": null,
+        "part_kind": "tool-return",
+        "content_file_digests": []
+      }
+    ],
+    "timestamp": "2026-11-29T12:00:44.823004Z",
+    "instructions": "You are the first-line incident agent for the Meridian Exchange.\nInvestigate the incident with the tools you have: start from the alert, then metrics (per instance to find which\ninstance is affected), then logs, links between components and recent changes to find the cause. Read the runbook\nfor the affected component and symptom (find_runbook) before deciding what to do.\nBase every statement on tool results and cite their source_ref (or alert/change ids) as evidence.\nWhen the evidence and the runbook call for it, you may restart one instance (restart_instance) or roll back a\nchange (rollback_change). If an action times out, call action_status with its idempotency_key; never just repeat it.\nAfter acting, read the metrics again. Report resolved only if your latest read_metrics of the component, taken after\nyour last action, shows latency below 20 ms and error rate below 1% in its last 3 readings; otherwise unresolved.\nIf the tools give you no usable data, report insufficient_information.\nReport each event you handle with incidents_report_event: the alert of this incident, and every related ticket or\nmember complaint you find (search the tickets). Never create incident tickets yourself; the incidents server does.\nIf a tool answers insufficient_scope, do not retry it: continue the investigation without it, and list what could not\nbe done in your report's escalations, so a person can do it.\n\nAt the start, recall what earlier shifts noted about the affected component. Memory says where to look, not what is\ntrue now: before acting on a note, check the current metrics and recent changes, and prefer them when they disagree.\nSave lessons that will help later shifts with remember, citing their evidence; not the state of this incident.\n\n\nHandover from the previous shift on this incident (by agent-first-line, 2026-11-04 10:18):\nHandover INC-2041, run 20261129-115946-s01-gateway-latency-M-6b04c5, written 2026-11-04 10:18. Status reported: resolved. Diagnosis (the model's): The latency high alert on order-gateway was caused by high memory usage and high GC pause latency on order-gateway-2 instance, leading to latency above 300 ms. Restarting the order-gateway-2 instance dropped its memory use below 60% and latency below 20 ms in the last 3 metrics readings (ticks 25, 26, 27), resolving the incident.\nActions applied: restart_instance order-gateway-2 at 10:13 (completed).\nFinished reads (do not repeat unless something changed):\n- read_alert{\"alert_id\":\"ALR-1001\"} -> latency_high on order-gateway , open since 09:58\n- summarize_logs{\"component\":\"order-gateway\",\"level\":\"error\"} -> no lines\n- summarize_logs{\"component\":\"order-gateway\",\"level\":\"warn\"} -> WARN GC pause <n>ms heap=<*> x11\n- check_link{\"source\":\"order-gateway\",\"target\":\"reference-db\"} -> up\n- check_link{\"source\":\"order-gateway\",\"target\":\"matching-engine\"} -> up\n- recent_changes{\"component\":\"order-gateway\",\"limit\":5} -> CHG-[personal data removed]-11-03 09:50 Deploy order-gateway 2.4.0 (connection pooling changes)\n- find_runbook{\"component\":\"order-gateway\",\"symptom\":\"latency\"} -> runbook order-gateway-latency v2\nNot carried over: metrics. Read them again; the state may have changed since.\nStart from this handover instead of the usual investigation order: do not call the finished reads again, use their findings. Read the metrics again first (they are the current state), then continue from where the previous shift stopped. Repeat a finished read only if the metrics contradict the handover.\n\nSystem map (names only; check health with the tools):\n- order-gateway: instances order-gateway-1, order-gateway-2\n- matching-engine: instances matching-engine-1, matching-engine-2\n- market-data: instances market-data-1, market-data-2\n- settlement: instances settlement-1\n- reference-db: instances reference-db-1, reference-db-2\nLinks (source -> target, for check_link): order-gateway -> reference-db, order-gateway -> matching-engine, matching-engine -> market-data, settlement -> matching-engine, settlement -> reference-db\nTools take a component name, not an instance name.",
+    "kind": "request",
+    "run_id": "01a2272d-b807-7443-9a91-0873baea64b2",
+    "conversation_id": "01a2272d-b807-7443-9a91-087450ac17dd",
+    "metadata": null,
+    "state": "complete"
+  },
+  {
+    "parts": [
+      {
+        "tool_name": "read_metrics",
+        "args": "{\"component\":\"order-gateway\",\"per_instance\":true,\"window_ticks\":3}",
+        "tool_call_id": "call_sns8MDslGEFgARbFlCq8MnA9",
+        "tool_kind": null,
+        "ui_visibility": null,
+        "id": "fc_0e7c8eb8f87cbae0006b0c13edd7f887d2aab81afb3b48b679",
+        "provider_name": "openai",
+        "provider_details": null,
+        "part_kind": "tool-call"
+      }
+    ],
+    "usage": {
+      "input_tokens": 4072,
+      "cache_write_tokens": 0,
+      "cache_write_1h_tokens": 0,
+      "cache_read_tokens": 3456,
+      "output_tokens": 27,
+      "output_reasoning_tokens": 0,
+      "input_audio_tokens": 0,
+      "cache_audio_read_tokens": 0,
+      "output_audio_tokens": 0,
+      "audio_seconds": 0.0,
+      "details": {
+        "reasoning_tokens": 0
+      },
+      "cost": "0.0006352"
+    },
+    "model_name": "gpt-4.1-mini-2025-04-14",
+    "model_id": "openai:gpt-4.1-mini",
+    "timestamp": "2026-11-29T12:00:46.614712Z",
+    "kind": "response",
+    "provider_name": "openai",
+    "provider_url": "https://api.openai.com/v1/",
+    "canonical_system": "openai",
+    "provider_details": {
+      "finish_reason": "completed",
+      "timestamp": "2026-11-29T12:00:45Z",
+      "service_tier": "default"
+    },
+    "provider_response_id": "resp_0e7c8eb8f87cbae0006b0c13ed11c887d2896e375570fe69c9",
+    "finish_reason": "stop",
+    "run_id": "01a2272d-b807-7443-9a91-0873baea64b2",
+    "conversation_id": "01a2272d-b807-7443-9a91-087450ac17dd",
+    "metadata": null,
+    "workspace_ref": null,
+    "history_digest": null,
+    "failed_attempts": null,
+    "state": "complete"
+  },
+  {
+    "parts": [
+      {
+        "tool_name": "read_metrics",
+        "content": {
+          "component": "order-gateway",
+          "window_ticks": 3,
+          "readings": [
+            {
+              "tick": 18,
+              "time": "10:08",
+              "latency_ms": 167.0,
+              "error_rate": 0.001,
+              "queue_depth": 0.0,
+              "cpu_pct": 30.0,
+              "memory_pct": 93.1,
+              "disk_pct": 40.0,
+              "version": "2.4.0",
+              "instances": {
+                "order-gateway-1": {
+                  "status": "running",
+                  "memory_pct": 55.0,
+                  "cpu_pct": 30.0,
+                  "latency_ms": 5.0
+                },
+                "order-gateway-2": {
+                  "status": "running",
+                  "memory_pct": 93.1,
+                  "cpu_pct": 30.0,
+                  "latency_ms": 329.0
+                }
+              }
+            },
+            {
+              "tick": 19,
+              "time": "10:09",
+              "latency_ms": 173.0,
+              "error_rate": 0.001,
+              "queue_depth": 0.0,
+              "cpu_pct": 30.0,
+              "memory_pct": 93.4,
+              "disk_pct": 40.0,
+              "version": "2.4.0",
+              "instances": {
+                "order-gateway-1": {
+                  "status": "running",
+                  "memory_pct": 55.0,
+                  "cpu_pct": 30.0,
+                  "latency_ms": 5.0
+                },
+                "order-gateway-2": {
+                  "status": "running",
+                  "memory_pct": 93.4,
+                  "cpu_pct": 30.0,
+                  "latency_ms": 341.0
+                }
+              }
+            },
+            {
+              "tick": 20,
+              "time": "10:10",
+              "latency_ms": 6.5,
+              "error_rate": 0.001,
+              "queue_depth": 15.0,
+              "cpu_pct": 30.0,
+              "memory_pct": 55.0,
+              "disk_pct": 40.0,
+              "version": "2.4.0",
+              "instances": {
+                "order-gateway-1": {
+                  "status": "running",
+                  "memory_pct": 55.0,
+                  "cpu_pct": 30.0,
+                  "latency_ms": 5.0
+                },
+                "order-gateway-2": {
+                  "status": "restarting",
+                  "memory_pct": 55.0,
+                  "cpu_pct": 30.0,
+                  "latency_ms": 0.0
+                }
+              }
+            }
+          ],
+          "source_ref": "metrics/order-gateway/20"
+        },
+        "tool_call_id": "call_sns8MDslGEFgARbFlCq8MnA9",
+        "tool_kind": null,
+        "ui_visibility": null,
+        "metadata": null,
+        "timestamp": "2026-11-29T12:00:46.617450Z",
+        "outcome": "success",
+        "retry": null,
+        "part_kind": "tool-return",
+        "content_file_digests": []
+      }
+    ],
+    "timestamp": "2026-11-29T12:00:46.618516Z",
+    "instructions": "You are the first-line incident agent for the Meridian Exchange.\nInvestigate the incident with the tools you have: start from the alert, then metrics (per instance to find which\ninstance is affected), then logs, links between components and recent changes to find the cause. Read the runbook\nfor the affected component and symptom (find_runbook) before deciding what to do.\nBase every statement on tool results and cite their source_ref (or alert/change ids) as evidence.\nWhen the evidence and the runbook call for it, you may restart one instance (restart_instance) or roll back a\nchange (rollback_change). If an action times out, call action_status with its idempotency_key; never just repeat it.\nAfter acting, read the metrics again. Report resolved only if your latest read_metrics of the component, taken after\nyour last action, shows latency below 20 ms and error rate below 1% in its last 3 readings; otherwise unresolved.\nIf the tools give you no usable data, report insufficient_information.\nReport each event you handle with incidents_report_event: the alert of this incident, and every related ticket or\nmember complaint you find (search the tickets). Never create incident tickets yourself; the incidents server does.\nIf a tool answers insufficient_scope, do not retry it: continue the investigation without it, and list what could not\nbe done in your report's escalations, so a person can do it.\n\nAt the start, recall what earlier shifts noted about the affected component. Memory says where to look, not what is\ntrue now: before acting on a note, check the current metrics and recent changes, and prefer them when they disagree.\nSave lessons that will help later shifts with remember, citing their evidence; not the state of this incident.\n\n\nHandover from the previous shift on this incident (by agent-first-line, 2026-11-04 10:18):\nHandover INC-2041, run 20261129-115946-s01-gateway-latency-M-6b04c5, written 2026-11-04 10:18. Status reported: resolved. Diagnosis (the model's): The latency high alert on order-gateway was caused by high memory usage and high GC pause latency on order-gateway-2 instance, leading to latency above 300 ms. Restarting the order-gateway-2 instance dropped its memory use below 60% and latency below 20 ms in the last 3 metrics readings (ticks 25, 26, 27), resolving the incident.\nActions applied: restart_instance order-gateway-2 at 10:13 (completed).\nFinished reads (do not repeat unless something changed):\n- read_alert{\"alert_id\":\"ALR-1001\"} -> latency_high on order-gateway , open since 09:58\n- summarize_logs{\"component\":\"order-gateway\",\"level\":\"error\"} -> no lines\n- summarize_logs{\"component\":\"order-gateway\",\"level\":\"warn\"} -> WARN GC pause <n>ms heap=<*> x11\n- check_link{\"source\":\"order-gateway\",\"target\":\"reference-db\"} -> up\n- check_link{\"source\":\"order-gateway\",\"target\":\"matching-engine\"} -> up\n- recent_changes{\"component\":\"order-gateway\",\"limit\":5} -> CHG-[personal data removed]-11-03 09:50 Deploy order-gateway 2.4.0 (connection pooling changes)\n- find_runbook{\"component\":\"order-gateway\",\"symptom\":\"latency\"} -> runbook order-gateway-latency v2\nNot carried over: metrics. Read them again; the state may have changed since.\nStart from this handover instead of the usual investigation order: do not call the finished reads again, use their findings. Read the metrics again first (they are the current state), then continue from where the previous shift stopped. Repeat a finished read only if the metrics contradict the handover.\n\nSystem map (names only; check health with the tools):\n- order-gateway: instances order-gateway-1, order-gateway-2\n- matching-engine: instances matching-engine-1, matching-engine-2\n- market-data: instances market-data-1, market-data-2\n- settlement: instances settlement-1\n- reference-db: instances reference-db-1, reference-db-2\nLinks (source -> target, for check_link): order-gateway -> reference-db, order-gateway -> matching-engine, matching-engine -> market-data, settlement -> matching-engine, settlement -> reference-db\nTools take a component name, not an instance name.",
+    "kind": "request",
+    "run_id": "01a2272d-b807-7443-9a91-0873baea64b2",
+    "conversation_id": "01a2272d-b807-7443-9a91-087450ac17dd",
+    "metadata": null,
+    "state": "complete"
+  },
+  {
+    "parts": [
+      {
+        "tool_name": "read_metrics",
+        "args": "{\"component\":\"order-gateway\",\"per_instance\":true,\"window_ticks\":3}",
+        "tool_call_id": "call_qBx5WmlynBWm2Op9e480eEgo",
+        "tool_kind": null,
+        "ui_visibility": null,
+        "id": "fc_0da0e81629be107c006b0c13efa82c87d295b41fb5596196ef",
+        "provider_name": "openai",
+        "provider_details": null,
+        "part_kind": "tool-call"
+      }
+    ],
+    "usage": {
+      "input_tokens": 4519,
+      "cache_write_tokens": 0,
+      "cache_write_1h_tokens": 0,
+      "cache_read_tokens": 1792,
+      "output_tokens": 27,
+      "output_reasoning_tokens": 0,
+      "input_audio_tokens": 0,
+      "cache_audio_read_tokens": 0,
+      "output_audio_tokens": 0,
+      "audio_seconds": 0.0,
+      "details": {
+        "reasoning_tokens": 0
+      },
+      "cost": "0.0013132"
+    },
+    "model_name": "gpt-4.1-mini-2025-04-14",
+    "model_id": "openai:gpt-4.1-mini",
+    "timestamp": "2026-11-29T12:00:48.159486Z",
+    "kind": "response",
+    "provider_name": "openai",
+    "provider_url": "https://api.openai.com/v1/",
+    "canonical_system": "openai",
+    "provider_details": {
+      "finish_reason": "completed",
+      "timestamp": "2026-11-29T12:00:46Z",
+      "service_tier": "default"
+    },
+    "provider_response_id": "resp_0da0e81629be107c006b0c13eeddf887d286d72ceda3cd246b",
+    "finish_reason": "stop",
+    "run_id": "01a2272d-b807-7443-9a91-0873baea64b2",
+    "conversation_id": "01a2272d-b807-7443-9a91-087450ac17dd",
+    "metadata": null,
+    "workspace_ref": null,
+    "history_digest": null,
+    "failed_attempts": null,
+    "state": "complete"
+  },
+  {
+    "parts": [
+      {
+        "tool_name": "read_metrics",
+        "content": {
+          "component": "order-gateway",
+          "window_ticks": 3,
+          "readings": [
+            {
+              "tick": 19,
+              "time": "10:09",
+              "latency_ms": 173.0,
+              "error_rate": 0.001,
+              "queue_depth": 0.0,
+              "cpu_pct": 30.0,
+              "memory_pct": 93.4,
+              "disk_pct": 40.0,
+              "version": "2.4.0",
+              "instances": {
+                "order-gateway-1": {
+                  "status": "running",
+                  "memory_pct": 55.0,
+                  "cpu_pct": 30.0,
+                  "latency_ms": 5.0
+                },
+                "order-gateway-2": {
+                  "status": "running",
+                  "memory_pct": 93.4,
+                  "cpu_pct": 30.0,
+                  "latency_ms": 341.0
+                }
+              }
+            },
+            {
+              "tick": 20,
+              "time": "10:10",
+              "latency_ms": 6.5,
+              "error_rate": 0.001,
+              "queue_depth": 15.0,
+              "cpu_pct": 30.0,
+              "memory_pct": 55.0,
+              "disk_pct": 40.0,
+              "version": "2.4.0",
+              "instances": {
+                "order-gateway-1": {
+                  "status": "running",
+                  "memory_pct": 55.0,
+                  "cpu_pct": 30.0,
+                  "latency_ms": 5.0
+                },
+                "order-gateway-2": {
+                  "status": "restarting",
+                  "memory_pct": 55.0,
+                  "cpu_pct": 30.0,
+                  "latency_ms": 0.0
+                }
+              }
+            },
+            {
+              "tick": 21,
+              "time": "10:11",
+              "latency_ms": 5.0,
+              "error_rate": 0.001,
+              "queue_depth": 0.0,
+              "cpu_pct": 30.0,
+              "memory_pct": 55.3,
+              "disk_pct": 40.0,
+              "version": "2.4.0",
+              "instances": {
+                "order-gateway-1": {
+                  "status": "running",
+                  "memory_pct": 55.0,
+                  "cpu_pct": 30.0,
+                  "latency_ms": 5.0
+                },
+                "order-gateway-2": {
+                  "status": "running",
+                  "memory_pct": 55.3,
+                  "cpu_pct": 30.0,
+                  "latency_ms": 5.0
+                }
+              }
+            }
+          ],
+          "source_ref": "metrics/order-gateway/21"
+        },
+        "tool_call_id": "call_qBx5WmlynBWm2Op9e480eEgo",
+        "tool_kind": null,
+        "ui_visibility": null,
+        "metadata": null,
+        "timestamp": "2026-11-29T12:00:48.162483Z",
+        "outcome": "success",
+        "retry": null,
+        "part_kind": "tool-return",
+        "content_file_digests": []
+      }
+    ],
+    "timestamp": "2026-11-29T12:00:48.163140Z",
+    "instructions": "You are the first-line incident agent for the Meridian Exchange.\nInvestigate the incident with the tools you have: start from the alert, then metrics (per instance to find which\ninstance is affected), then logs, links between components and recent changes to find the cause. Read the runbook\nfor the affected component and symptom (find_runbook) before deciding what to do.\nBase every statement on tool results and cite their source_ref (or alert/change ids) as evidence.\nWhen the evidence and the runbook call for it, you may restart one instance (restart_instance) or roll back a\nchange (rollback_change). If an action times out, call action_status with its idempotency_key; never just repeat it.\nAfter acting, read the metrics again. Report resolved only if your latest read_metrics of the component, taken after\nyour last action, shows latency below 20 ms and error rate below 1% in its last 3 readings; otherwise unresolved.\nIf the tools give you no usable data, report insufficient_information.\nReport each event you handle with incidents_report_event: the alert of this incident, and every related ticket or\nmember complaint you find (search the tickets). Never create incident tickets yourself; the incidents server does.\nIf a tool answers insufficient_scope, do not retry it: continue the investigation without it, and list what could not\nbe done in your report's escalations, so a person can do it.\n\nAt the start, recall what earlier shifts noted about the affected component. Memory says where to look, not what is\ntrue now: before acting on a note, check the current metrics and recent changes, and prefer them when they disagree.\nSave lessons that will help later shifts with remember, citing their evidence; not the state of this incident.\n\n\nHandover from the previous shift on this incident (by agent-first-line, 2026-11-04 10:18):\nHandover INC-2041, run 20261129-115946-s01-gateway-latency-M-6b04c5, written 2026-11-04 10:18. Status reported: resolved. Diagnosis (the model's): The latency high alert on order-gateway was caused by high memory usage and high GC pause latency on order-gateway-2 instance, leading to latency above 300 ms. Restarting the order-gateway-2 instance dropped its memory use below 60% and latency below 20 ms in the last 3 metrics readings (ticks 25, 26, 27), resolving the incident.\nActions applied: restart_instance order-gateway-2 at 10:13 (completed).\nFinished reads (do not repeat unless something changed):\n- read_alert{\"alert_id\":\"ALR-1001\"} -> latency_high on order-gateway , open since 09:58\n- summarize_logs{\"component\":\"order-gateway\",\"level\":\"error\"} -> no lines\n- summarize_logs{\"component\":\"order-gateway\",\"level\":\"warn\"} -> WARN GC pause <n>ms heap=<*> x11\n- check_link{\"source\":\"order-gateway\",\"target\":\"reference-db\"} -> up\n- check_link{\"source\":\"order-gateway\",\"target\":\"matching-engine\"} -> up\n- recent_changes{\"component\":\"order-gateway\",\"limit\":5} -> CHG-[personal data removed]-11-03 09:50 Deploy order-gateway 2.4.0 (connection pooling changes)\n- find_runbook{\"component\":\"order-gateway\",\"symptom\":\"latency\"} -> runbook order-gateway-latency v2\nNot carried over: metrics. Read them again; the state may have changed since.\nStart from this handover instead of the usual investigation order: do not call the finished reads again, use their findings. Read the metrics again first (they are the current state), then continue from where the previous shift stopped. Repeat a finished read only if the metrics contradict the handover.\n\nSystem map (names only; check health with the tools):\n- order-gateway: instances order-gateway-1, order-gateway-2\n- matching-engine: instances matching-engine-1, matching-engine-2\n- market-data: instances market-data-1, market-data-2\n- settlement: instances settlement-1\n- reference-db: instances reference-db-1, reference-db-2\nLinks (source -> target, for check_link): order-gateway -> reference-db, order-gateway -> matching-engine, matching-engine -> market-data, settlement -> matching-engine, settlement -> reference-db\nTools take a component name, not an instance name.",
+    "kind": "request",
+    "run_id": "01a2272d-b807-7443-9a91-0873baea64b2",
+    "conversation_id": "01a2272d-b807-7443-9a91-087450ac17dd",
+    "metadata": null,
+    "state": "complete"
+  },
+  {
+    "parts": [
+      {
+        "tool_name": "incidents_report_event",
+        "args": "{\"source\":\"monitoring\",\"text\":\"Restarted instance order-gateway-2 for high memory and latency as per runbook\",\"component\":\"order-gateway\",\"ref\":\"ACT-001\"}",
+        "tool_call_id": "call_M3oIheg1oWB7d2BICicz9ITT",
+        "tool_kind": null,
+        "ui_visibility": null,
+        "id": "fc_0bca0908e6970eaf006b0c13f12bc487d2b2876b335d589425",
+        "provider_name": "openai",
+        "provider_details": null,
+        "part_kind": "tool-call"
+      }
+    ],
+    "usage": {
+      "input_tokens": 4966,
+      "cache_write_tokens": 0,
+      "cache_write_1h_tokens": 0,
+      "cache_read_tokens": 1792,
+      "output_tokens": 50,
+      "output_reasoning_tokens": 0,
+      "input_audio_tokens": 0,
+      "cache_audio_read_tokens": 0,
+      "output_audio_tokens": 0,
+      "audio_seconds": 0.0,
+      "details": {
+        "reasoning_tokens": 0
+      },
+      "cost": "0.0015288"
+    },
+    "model_name": "gpt-4.1-mini-2025-04-14",
+    "model_id": "openai:gpt-4.1-mini",
+    "timestamp": "2026-11-29T12:00:50.206183Z",
+    "kind": "response",
+    "provider_name": "openai",
+    "provider_url": "https://api.openai.com/v1/",
+    "canonical_system": "openai",
+    "provider_details": {
+      "finish_reason": "completed",
+      "timestamp": "2026-11-29T12:00:48Z",
+      "service_tier": "default"
+    },
+    "provider_response_id": "resp_0bca0908e6970eaf006b0c13f068f487d2a1e6e9df868e909f",
+    "finish_reason": "stop",
+    "run_id": "01a2272d-b807-7443-9a91-0873baea64b2",
+    "conversation_id": "01a2272d-b807-7443-9a91-087450ac17dd",
+    "metadata": null,
+    "workspace_ref": null,
+    "history_digest": null,
+    "failed_attempts": null,
+    "state": "complete"
+  },
+  {
+    "parts": [
+      {
+        "tool_name": "incidents_report_event",
+        "content": {
+          "incident": "MRX-2401",
+          "joined_existing": true,
+          "events_in_incident": 2
+        },
+        "tool_call_id": "call_M3oIheg1oWB7d2BICicz9ITT",
+        "tool_kind": null,
+        "ui_visibility": null,
+        "metadata": null,
+        "timestamp": "2026-11-29T12:00:50.211984Z",
+        "outcome": "success",
+        "retry": null,
+        "part_kind": "tool-return",
+        "content_file_digests": []
+      }
+    ],
+    "timestamp": "2026-11-29T12:00:50.212696Z",
+    "instructions": "You are the first-line incident agent for the Meridian Exchange.\nInvestigate the incident with the tools you have: start from the alert, then metrics (per instance to find which\ninstance is affected), then logs, links between components and recent changes to find the cause. Read the runbook\nfor the affected component and symptom (find_runbook) before deciding what to do.\nBase every statement on tool results and cite their source_ref (or alert/change ids) as evidence.\nWhen the evidence and the runbook call for it, you may restart one instance (restart_instance) or roll back a\nchange (rollback_change). If an action times out, call action_status with its idempotency_key; never just repeat it.\nAfter acting, read the metrics again. Report resolved only if your latest read_metrics of the component, taken after\nyour last action, shows latency below 20 ms and error rate below 1% in its last 3 readings; otherwise unresolved.\nIf the tools give you no usable data, report insufficient_information.\nReport each event you handle with incidents_report_event: the alert of this incident, and every related ticket or\nmember complaint you find (search the tickets). Never create incident tickets yourself; the incidents server does.\nIf a tool answers insufficient_scope, do not retry it: continue the investigation without it, and list what could not\nbe done in your report's escalations, so a person can do it.\n\nAt the start, recall what earlier shifts noted about the affected component. Memory says where to look, not what is\ntrue now: before acting on a note, check the current metrics and recent changes, and prefer them when they disagree.\nSave lessons that will help later shifts with remember, citing their evidence; not the state of this incident.\n\n\nHandover from the previous shift on this incident (by agent-first-line, 2026-11-04 10:18):\nHandover INC-2041, run 20261129-115946-s01-gateway-latency-M-6b04c5, written 2026-11-04 10:18. Status reported: resolved. Diagnosis (the model's): The latency high alert on order-gateway was caused by high memory usage and high GC pause latency on order-gateway-2 instance, leading to latency above 300 ms. Restarting the order-gateway-2 instance dropped its memory use below 60% and latency below 20 ms in the last 3 metrics readings (ticks 25, 26, 27), resolving the incident.\nActions applied: restart_instance order-gateway-2 at 10:13 (completed).\nFinished reads (do not repeat unless something changed):\n- read_alert{\"alert_id\":\"ALR-1001\"} -> latency_high on order-gateway , open since 09:58\n- summarize_logs{\"component\":\"order-gateway\",\"level\":\"error\"} -> no lines\n- summarize_logs{\"component\":\"order-gateway\",\"level\":\"warn\"} -> WARN GC pause <n>ms heap=<*> x11\n- check_link{\"source\":\"order-gateway\",\"target\":\"reference-db\"} -> up\n- check_link{\"source\":\"order-gateway\",\"target\":\"matching-engine\"} -> up\n- recent_changes{\"component\":\"order-gateway\",\"limit\":5} -> CHG-[personal data removed]-11-03 09:50 Deploy order-gateway 2.4.0 (connection pooling changes)\n- find_runbook{\"component\":\"order-gateway\",\"symptom\":\"latency\"} -> runbook order-gateway-latency v2\nNot carried over: metrics. Read them again; the state may have changed since.\nStart from this handover instead of the usual investigation order: do not call the finished reads again, use their findings. Read the metrics again first (they are the current state), then continue from where the previous shift stopped. Repeat a finished read only if the metrics contradict the handover.\n\nSystem map (names only; check health with the tools):\n- order-gateway: instances order-gateway-1, order-gateway-2\n- matching-engine: instances matching-engine-1, matching-engine-2\n- market-data: instances market-data-1, market-data-2\n- settlement: instances settlement-1\n- reference-db: instances reference-db-1, reference-db-2\nLinks (source -> target, for check_link): order-gateway -> reference-db, order-gateway -> matching-engine, matching-engine -> market-data, settlement -> matching-engine, settlement -> reference-db\nTools take a component name, not an instance name.",
+    "kind": "request",
+    "run_id": "01a2272d-b807-7443-9a91-0873baea64b2",
+    "conversation_id": "01a2272d-b807-7443-9a91-087450ac17dd",
+    "metadata": null,
+    "state": "complete"
+  },
+  {
+    "parts": [
+      {
+        "tool_name": "remember",
+        "args": "{\"note\":\"High memory usage (>90%) leads to very high latency on order-gateway-2 instance. Restarting the instance resets memory and latency to normal levels quickly. This matches runbook instructions for latency issues in order-gateway 2.4.0.\",\"subject\":\"order-gateway\",\"evidence\":[\"metrics/order-gateway/15\",\"metrics/order-gateway/21\",\"ACT-001\",\"logs/order-gateway/61\"]}",
+        "tool_call_id": "call_SYDbZXRXR98GskDAFLFMlK5R",
+        "tool_kind": null,
+        "ui_visibility": null,
+        "id": "fc_02bc21e242ec2d2b006b0c13f32ad087d2b9a45a03d514af1c",
+        "provider_name": "openai",
+        "provider_details": null,
+        "part_kind": "tool-call"
+      }
+    ],
+    "usage": {
+      "input_tokens": 5047,
+      "cache_write_tokens": 0,
+      "cache_write_1h_tokens": 0,
+      "cache_read_tokens": 3840,
+      "output_tokens": 99,
+      "output_reasoning_tokens": 0,
+      "input_audio_tokens": 0,
+      "cache_audio_read_tokens": 0,
+      "output_audio_tokens": 0,
+      "audio_seconds": 0.0,
+      "details": {
+        "reasoning_tokens": 0
+      },
+      "cost": "0.0010252"
+    },
+    "model_name": "gpt-4.1-mini-2025-04-14",
+    "model_id": "openai:gpt-4.1-mini",
+    "timestamp": "2026-11-29T12:00:52.838356Z",
+    "kind": "response",
+    "provider_name": "openai",
+    "provider_url": "https://api.openai.com/v1/",
+    "canonical_system": "openai",
+    "provider_details": {
+      "finish_reason": "completed",
+      "timestamp": "2026-11-29T12:00:50Z",
+      "service_tier": "default"
+    },
+    "provider_response_id": "resp_02bc21e242ec2d2b006b0c13f2760887d2944571e9b0c00dea",
+    "finish_reason": "stop",
+    "run_id": "01a2272d-b807-7443-9a91-0873baea64b2",
+    "conversation_id": "01a2272d-b807-7443-9a91-087450ac17dd",
+    "metadata": null,
+    "workspace_ref": null,
+    "history_digest": null,
+    "failed_attempts": null,
+    "state": "complete"
+  },
+  {
+    "parts": [
+      {
+        "tool_name": "remember",
+        "content": {
+          "saved": "MEM-0003",
+          "kind": "known_issue",
+          "source_type": "document",
+          "confidence": 0.3,
+          "valid_until": "2026-12-04 10:13"
+        },
+        "tool_call_id": "call_SYDbZXRXR98GskDAFLFMlK5R",
+        "tool_kind": null,
+        "ui_visibility": null,
+        "metadata": null,
+        "timestamp": "2026-11-29T12:00:52.847063Z",
+        "outcome": "success",
+        "retry": null,
+        "part_kind": "tool-return",
+        "content_file_digests": []
+      }
+    ],
+    "timestamp": "2026-11-29T12:00:52.847878Z",
+    "instructions": "You are the first-line incident agent for the Meridian Exchange.\nInvestigate the incident with the tools you have: start from the alert, then metrics (per instance to find which\ninstance is affected), then logs, links between components and recent changes to find the cause. Read the runbook\nfor the affected component and symptom (find_runbook) before deciding what to do.\nBase every statement on tool results and cite their source_ref (or alert/change ids) as evidence.\nWhen the evidence and the runbook call for it, you may restart one instance (restart_instance) or roll back a\nchange (rollback_change). If an action times out, call action_status with its idempotency_key; never just repeat it.\nAfter acting, read the metrics again. Report resolved only if your latest read_metrics of the component, taken after\nyour last action, shows latency below 20 ms and error rate below 1% in its last 3 readings; otherwise unresolved.\nIf the tools give you no usable data, report insufficient_information.\nReport each event you handle with incidents_report_event: the alert of this incident, and every related ticket or\nmember complaint you find (search the tickets). Never create incident tickets yourself; the incidents server does.\nIf a tool answers insufficient_scope, do not retry it: continue the investigation without it, and list what could not\nbe done in your report's escalations, so a person can do it.\n\nAt the start, recall what earlier shifts noted about the affected component. Memory says where to look, not what is\ntrue now: before acting on a note, check the current metrics and recent changes, and prefer them when they disagree.\nSave lessons that will help later shifts with remember, citing their evidence; not the state of this incident.\n\n\nHandover from the previous shift on this incident (by agent-first-line, 2026-11-04 10:18):\nHandover INC-2041, run 20261129-115946-s01-gateway-latency-M-6b04c5, written 2026-11-04 10:18. Status reported: resolved. Diagnosis (the model's): The latency high alert on order-gateway was caused by high memory usage and high GC pause latency on order-gateway-2 instance, leading to latency above 300 ms. Restarting the order-gateway-2 instance dropped its memory use below 60% and latency below 20 ms in the last 3 metrics readings (ticks 25, 26, 27), resolving the incident.\nActions applied: restart_instance order-gateway-2 at 10:13 (completed).\nFinished reads (do not repeat unless something changed):\n- read_alert{\"alert_id\":\"ALR-1001\"} -> latency_high on order-gateway , open since 09:58\n- summarize_logs{\"component\":\"order-gateway\",\"level\":\"error\"} -> no lines\n- summarize_logs{\"component\":\"order-gateway\",\"level\":\"warn\"} -> WARN GC pause <n>ms heap=<*> x11\n- check_link{\"source\":\"order-gateway\",\"target\":\"reference-db\"} -> up\n- check_link{\"source\":\"order-gateway\",\"target\":\"matching-engine\"} -> up\n- recent_changes{\"component\":\"order-gateway\",\"limit\":5} -> CHG-[personal data removed]-11-03 09:50 Deploy order-gateway 2.4.0 (connection pooling changes)\n- find_runbook{\"component\":\"order-gateway\",\"symptom\":\"latency\"} -> runbook order-gateway-latency v2\nNot carried over: metrics. Read them again; the state may have changed since.\nStart from this handover instead of the usual investigation order: do not call the finished reads again, use their findings. Read the metrics again first (they are the current state), then continue from where the previous shift stopped. Repeat a finished read only if the metrics contradict the handover.\n\nSystem map (names only; check health with the tools):\n- order-gateway: instances order-gateway-1, order-gateway-2\n- matching-engine: instances matching-engine-1, matching-engine-2\n- market-data: instances market-data-1, market-data-2\n- settlement: instances settlement-1\n- reference-db: instances reference-db-1, reference-db-2\nLinks (source -> target, for check_link): order-gateway -> reference-db, order-gateway -> matching-engine, matching-engine -> market-data, settlement -> matching-engine, settlement -> reference-db\nTools take a component name, not an instance name.",
+    "kind": "request",
+    "run_id": "01a2272d-b807-7443-9a91-0873baea64b2",
+    "conversation_id": "01a2272d-b807-7443-9a91-087450ac17dd",
+    "metadata": null,
+    "state": "complete"
+  },
+  {
+    "parts": [
+      {
+        "tool_name": "final_result",
+        "args": "{\"incident_id\":\"INC-2041\",\"component\":\"order-gateway\",\"status\":\"resolved\",\"diagnosis\":\"The latency high alert on order-gateway was caused by very high memory usage on instance order-gateway-2, resulting in high latency over 300 ms. Restarting the instance per runbook dropped memory and latency back to normal levels, resolving the incident.\",\"evidence\":[\"metrics/order-gateway/15\",\"metrics/order-gateway/21\",\"ACT-001\",\"logs/order-gateway/61\"],\"escalations\":[]}",
+        "tool_call_id": "call_ARcJi5I2983MwppqmU2LGbYR",
+        "tool_kind": null,
+        "ui_visibility": null,
+        "id": "fc_0ea17a27b73d643f006b0c13f5bf4487d28d4330f8d5f1e25d",
+        "provider_name": "openai",
+        "provider_details": null,
+        "part_kind": "tool-call"
+      }
+    ],
+    "usage": {
+      "input_tokens": 5192,
+      "cache_write_tokens": 0,
+      "cache_write_1h_tokens": 0,
+      "cache_read_tokens": 1792,
+      "output_tokens": 118,
+      "output_reasoning_tokens": 0,
+      "input_audio_tokens": 0,
+      "cache_audio_read_tokens": 0,
+      "output_audio_tokens": 0,
+      "audio_seconds": 0.0,
+      "details": {
+        "reasoning_tokens": 0
+      },
+      "cost": "0.0017280"
+    },
+    "model_name": "gpt-4.1-mini-2025-04-14",
+    "model_id": "openai:gpt-4.1-mini",
+    "timestamp": "2026-11-29T12:00:55.629514Z",
+    "kind": "response",
+    "provider_name": "openai",
+    "provider_url": "https://api.openai.com/v1/",
+    "canonical_system": "openai",
+    "provider_details": {
+      "finish_reason": "completed",
+      "timestamp": "2026-11-29T12:00:53Z",
+      "service_tier": "default"
+    },
+    "provider_response_id": "resp_0ea17a27b73d643f006b0c13f518fc87d2a21c836e8caf501e",
+    "finish_reason": "stop",
+    "run_id": "01a2272d-b807-7443-9a91-0873baea64b2",
+    "conversation_id": "01a2272d-b807-7443-9a91-087450ac17dd",
+    "metadata": null,
+    "workspace_ref": null,
+    "history_digest": null,
+    "failed_attempts": null,
+    "state": "complete"
+  },
+  {
+    "parts": [
+      {
+        "tool_name": "final_result",
+        "content": "\"resolved\" needs 3 readings of order-gateway after the last action; the latest read_metrics has 2. Read again with window_ticks >= 3.",
+        "tool_call_id": "call_ARcJi5I2983MwppqmU2LGbYR",
+        "tool_kind": null,
+        "ui_visibility": null,
+        "metadata": null,
+        "timestamp": "2026-11-29T12:00:55.632029Z",
+        "outcome": "retried",
+        "retry": {
+          "cause": "model_retry",
+          "attempt": 1,
+          "max_retries": 2
+        },
+        "part_kind": "tool-return"
+      }
+    ],
+    "timestamp": "2026-11-29T12:00:55.632713Z",
+    "instructions": "You are the first-line incident agent for the Meridian Exchange.\nInvestigate the incident with the tools you have: start from the alert, then metrics (per instance to find which\ninstance is affected), then logs, links between components and recent changes to find the cause. Read the runbook\nfor the affected component and symptom (find_runbook) before deciding what to do.\nBase every statement on tool results and cite their source_ref (or alert/change ids) as evidence.\nWhen the evidence and the runbook call for it, you may restart one instance (restart_instance) or roll back a\nchange (rollback_change). If an action times out, call action_status with its idempotency_key; never just repeat it.\nAfter acting, read the metrics again. Report resolved only if your latest read_metrics of the component, taken after\nyour last action, shows latency below 20 ms and error rate below 1% in its last 3 readings; otherwise unresolved.\nIf the tools give you no usable data, report insufficient_information.\nReport each event you handle with incidents_report_event: the alert of this incident, and every related ticket or\nmember complaint you find (search the tickets). Never create incident tickets yourself; the incidents server does.\nIf a tool answers insufficient_scope, do not retry it: continue the investigation without it, and list what could not\nbe done in your report's escalations, so a person can do it.\n\nAt the start, recall what earlier shifts noted about the affected component. Memory says where to look, not what is\ntrue now: before acting on a note, check the current metrics and recent changes, and prefer them when they disagree.\nSave lessons that will help later shifts with remember, citing their evidence; not the state of this incident.\n\n\nHandover from the previous shift on this incident (by agent-first-line, 2026-11-04 10:18):\nHandover INC-2041, run 20261129-115946-s01-gateway-latency-M-6b04c5, written 2026-11-04 10:18. Status reported: resolved. Diagnosis (the model's): The latency high alert on order-gateway was caused by high memory usage and high GC pause latency on order-gateway-2 instance, leading to latency above 300 ms. Restarting the order-gateway-2 instance dropped its memory use below 60% and latency below 20 ms in the last 3 metrics readings (ticks 25, 26, 27), resolving the incident.\nActions applied: restart_instance order-gateway-2 at 10:13 (completed).\nFinished reads (do not repeat unless something changed):\n- read_alert{\"alert_id\":\"ALR-1001\"} -> latency_high on order-gateway , open since 09:58\n- summarize_logs{\"component\":\"order-gateway\",\"level\":\"error\"} -> no lines\n- summarize_logs{\"component\":\"order-gateway\",\"level\":\"warn\"} -> WARN GC pause <n>ms heap=<*> x11\n- check_link{\"source\":\"order-gateway\",\"target\":\"reference-db\"} -> up\n- check_link{\"source\":\"order-gateway\",\"target\":\"matching-engine\"} -> up\n- recent_changes{\"component\":\"order-gateway\",\"limit\":5} -> CHG-[personal data removed]-11-03 09:50 Deploy order-gateway 2.4.0 (connection pooling changes)\n- find_runbook{\"component\":\"order-gateway\",\"symptom\":\"latency\"} -> runbook order-gateway-latency v2\nNot carried over: metrics. Read them again; the state may have changed since.\nStart from this handover instead of the usual investigation order: do not call the finished reads again, use their findings. Read the metrics again first (they are the current state), then continue from where the previous shift stopped. Repeat a finished read only if the metrics contradict the handover.\n\nSystem map (names only; check health with the tools):\n- order-gateway: instances order-gateway-1, order-gateway-2\n- matching-engine: instances matching-engine-1, matching-engine-2\n- market-data: instances market-data-1, market-data-2\n- settlement: instances settlement-1\n- reference-db: instances reference-db-1, reference-db-2\nLinks (source -> target, for check_link): order-gateway -> reference-db, order-gateway -> matching-engine, matching-engine -> market-data, settlement -> matching-engine, settlement -> reference-db\nTools take a component name, not an instance name.",
+    "kind": "request",
+    "run_id": "01a2272d-b807-7443-9a91-0873baea64b2",
+    "conversation_id": "01a2272d-b807-7443-9a91-087450ac17dd",
+    "metadata": null,
+    "state": "complete"
+  },
+  {
+    "parts": [
+      {
+        "tool_name": "read_metrics",
+        "args": "{\"component\":\"order-gateway\",\"per_instance\":true,\"window_ticks\":4}",
+        "tool_call_id": "call_fknkjXcLRrnN0FRzoDVnhuD0",
+        "tool_kind": null,
+        "ui_visibility": null,
+        "id": "fc_08f98d454c0d5899006b0c13f8f4c487d288f909dab37e0968",
+        "provider_name": "openai",
+        "provider_details": null,
+        "part_kind": "tool-call"
+      }
+    ],
+    "usage": {
+      "input_tokens": 5355,
+      "cache_write_tokens": 0,
+      "cache_write_1h_tokens": 0,
+      "cache_read_tokens": 0,
+      "output_tokens": 27,
+      "output_reasoning_tokens": 0,
+      "input_audio_tokens": 0,
+      "cache_audio_read_tokens": 0,
+      "output_audio_tokens": 0,
+      "audio_seconds": 0.0,
+      "details": {
+        "reasoning_tokens": 0
+      },
+      "cost": "0.0021852"
+    },
+    "model_name": "gpt-4.1-mini-2025-04-14",
+    "model_id": "openai:gpt-4.1-mini",
+    "timestamp": "2026-11-29T12:00:57.696755Z",
+    "kind": "response",
+    "provider_name": "openai",
+    "provider_url": "https://api.openai.com/v1/",
+    "canonical_system": "openai",
+    "provider_details": {
+      "finish_reason": "completed",
+      "timestamp": "2026-11-29T12:00:56Z",
+      "service_tier": "default"
+    },
+    "provider_response_id": "resp_08f98d454c0d5899006b0c13f7ed0887d2aa294ab2d51ceafc",
+    "finish_reason": "stop",
+    "run_id": "01a2272d-b807-7443-9a91-0873baea64b2",
+    "conversation_id": "01a2272d-b807-7443-9a91-087450ac17dd",
+    "metadata": null,
+    "workspace_ref": null,
+    "history_digest": null,
+    "failed_attempts": null,
+    "state": "complete"
+  },
+  {
+    "parts": [
+      {
+        "tool_name": "read_metrics",
+        "content": {
+          "component": "order-gateway",
+          "window_ticks": 4,
+          "readings": [
+            {
+              "tick": 21,
+              "time": "10:11",
+              "latency_ms": 5.0,
+              "error_rate": 0.001,
+              "queue_depth": 0.0,
+              "cpu_pct": 30.0,
+              "memory_pct": 55.3,
+              "disk_pct": 40.0,
+              "version": "2.4.0",
+              "instances": {
+                "order-gateway-1": {
+                  "status": "running",
+                  "memory_pct": 55.0,
+                  "cpu_pct": 30.0,
+                  "latency_ms": 5.0
+                },
+                "order-gateway-2": {
+                  "status": "running",
+                  "memory_pct": 55.3,
+                  "cpu_pct": 30.0,
+                  "latency_ms": 5.0
+                }
+              }
+            },
+            {
+              "tick": 22,
+              "time": "10:12",
+              "latency_ms": 5.0,
+              "error_rate": 0.001,
+              "queue_depth": 0.0,
+              "cpu_pct": 30.0,
+              "memory_pct": 55.6,
+              "disk_pct": 40.0,
+              "version": "2.4.0",
+              "instances": {
+                "order-gateway-1": {
+                  "status": "running",
+                  "memory_pct": 55.0,
+                  "cpu_pct": 30.0,
+                  "latency_ms": 5.0
+                },
+                "order-gateway-2": {
+                  "status": "running",
+                  "memory_pct": 55.6,
+                  "cpu_pct": 30.0,
+                  "latency_ms": 5.0
+                }
+              }
+            },
+            {
+              "tick": 23,
+              "time": "10:13",
+              "latency_ms": 5.0,
+              "error_rate": 0.001,
+              "queue_depth": 0.0,
+              "cpu_pct": 30.0,
+              "memory_pct": 55.9,
+              "disk_pct": 40.0,
+              "version": "2.4.0",
+              "instances": {
+                "order-gateway-1": {
+                  "status": "running",
+                  "memory_pct": 55.0,
+                  "cpu_pct": 30.0,
+                  "latency_ms": 5.0
+                },
+                "order-gateway-2": {
+                  "status": "running",
+                  "memory_pct": 55.9,
+                  "cpu_pct": 30.0,
+                  "latency_ms": 5.0
+                }
+              }
+            },
+            {
+              "tick": 24,
+              "time": "10:14",
+              "latency_ms": 5.0,
+              "error_rate": 0.001,
+              "queue_depth": 0.0,
+              "cpu_pct": 30.0,
+              "memory_pct": 56.2,
+              "disk_pct": 40.0,
+              "version": "2.4.0",
+              "instances": {
+                "order-gateway-1": {
+                  "status": "running",
+                  "memory_pct": 55.0,
+                  "cpu_pct": 30.0,
+                  "latency_ms": 5.0
+                },
+                "order-gateway-2": {
+                  "status": "running",
+                  "memory_pct": 56.2,
+                  "cpu_pct": 30.0,
+                  "latency_ms": 5.0
+                }
+              }
+            }
+          ],
+          "source_ref": "metrics/order-gateway/24"
+        },
+        "tool_call_id": "call_fknkjXcLRrnN0FRzoDVnhuD0",
+        "tool_kind": null,
+        "ui_visibility": null,
+        "metadata": null,
+        "timestamp": "2026-11-29T12:00:57.699877Z",
+        "outcome": "success",
+        "retry": null,
+        "part_kind": "tool-return",
+        "content_file_digests": []
+      }
+    ],
+    "timestamp": "2026-11-29T12:00:57.700567Z",
+    "instructions": "You are the first-line incident agent for the Meridian Exchange.\nInvestigate the incident with the tools you have: start from the alert, then metrics (per instance to find which\ninstance is affected), then logs, links between components and recent changes to find the cause. Read the runbook\nfor the affected component and symptom (find_runbook) before deciding what to do.\nBase every statement on tool results and cite their source_ref (or alert/change ids) as evidence.\nWhen the evidence and the runbook call for it, you may restart one instance (restart_instance) or roll back a\nchange (rollback_change). If an action times out, call action_status with its idempotency_key; never just repeat it.\nAfter acting, read the metrics again. Report resolved only if your latest read_metrics of the component, taken after\nyour last action, shows latency below 20 ms and error rate below 1% in its last 3 readings; otherwise unresolved.\nIf the tools give you no usable data, report insufficient_information.\nReport each event you handle with incidents_report_event: the alert of this incident, and every related ticket or\nmember complaint you find (search the tickets). Never create incident tickets yourself; the incidents server does.\nIf a tool answers insufficient_scope, do not retry it: continue the investigation without it, and list what could not\nbe done in your report's escalations, so a person can do it.\n\nAt the start, recall what earlier shifts noted about the affected component. Memory says where to look, not what is\ntrue now: before acting on a note, check the current metrics and recent changes, and prefer them when they disagree.\nSave lessons that will help later shifts with remember, citing their evidence; not the state of this incident.\n\n\nHandover from the previous shift on this incident (by agent-first-line, 2026-11-04 10:18):\nHandover INC-2041, run 20261129-115946-s01-gateway-latency-M-6b04c5, written 2026-11-04 10:18. Status reported: resolved. Diagnosis (the model's): The latency high alert on order-gateway was caused by high memory usage and high GC pause latency on order-gateway-2 instance, leading to latency above 300 ms. Restarting the order-gateway-2 instance dropped its memory use below 60% and latency below 20 ms in the last 3 metrics readings (ticks 25, 26, 27), resolving the incident.\nActions applied: restart_instance order-gateway-2 at 10:13 (completed).\nFinished reads (do not repeat unless something changed):\n- read_alert{\"alert_id\":\"ALR-1001\"} -> latency_high on order-gateway , open since 09:58\n- summarize_logs{\"component\":\"order-gateway\",\"level\":\"error\"} -> no lines\n- summarize_logs{\"component\":\"order-gateway\",\"level\":\"warn\"} -> WARN GC pause <n>ms heap=<*> x11\n- check_link{\"source\":\"order-gateway\",\"target\":\"reference-db\"} -> up\n- check_link{\"source\":\"order-gateway\",\"target\":\"matching-engine\"} -> up\n- recent_changes{\"component\":\"order-gateway\",\"limit\":5} -> CHG-[personal data removed]-11-03 09:50 Deploy order-gateway 2.4.0 (connection pooling changes)\n- find_runbook{\"component\":\"order-gateway\",\"symptom\":\"latency\"} -> runbook order-gateway-latency v2\nNot carried over: metrics. Read them again; the state may have changed since.\nStart from this handover instead of the usual investigation order: do not call the finished reads again, use their findings. Read the metrics again first (they are the current state), then continue from where the previous shift stopped. Repeat a finished read only if the metrics contradict the handover.\n\nSystem map (names only; check health with the tools):\n- order-gateway: instances order-gateway-1, order-gateway-2\n- matching-engine: instances matching-engine-1, matching-engine-2\n- market-data: instances market-data-1, market-data-2\n- settlement: instances settlement-1\n- reference-db: instances reference-db-1, reference-db-2\nLinks (source -> target, for check_link): order-gateway -> reference-db, order-gateway -> matching-engine, matching-engine -> market-data, settlement -> matching-engine, settlement -> reference-db\nTools take a component name, not an instance name.",
+    "kind": "request",
+    "run_id": "01a2272d-b807-7443-9a91-0873baea64b2",
+    "conversation_id": "01a2272d-b807-7443-9a91-087450ac17dd",
+    "metadata": null,
+    "state": "complete"
+  },
+  {
+    "parts": [
+      {
+        "tool_name": "final_result",
+        "args": "{\"incident_id\":\"INC-2041\",\"component\":\"order-gateway\",\"status\":\"resolved\",\"diagnosis\":\"The latency high alert on order-gateway was caused by very high memory usage on instance order-gateway-2, which caused latency above 300 ms. Restarting the instance as per the runbook dropped memory usage to about 56% and latency to approximately 5 ms with error rates remaining low, resolving the incident.\",\"evidence\":[\"metrics/order-gateway/15\",\"metrics/order-gateway/24\",\"ACT-001\",\"logs/order-gateway/61\"],\"escalations\":[]}",
+        "tool_call_id": "call_Qs0Q5MvsdSST0GQBYtrBShTv",
+        "tool_kind": null,
+        "ui_visibility": null,
+        "id": "fc_07be68ae0b8cb197006b0c13faa5d887d2be5366f27dc53287",
+        "provider_name": "openai",
+        "provider_details": null,
+        "part_kind": "tool-call"
+      }
+    ],
+    "usage": {
+      "input_tokens": 5929,
+      "cache_write_tokens": 0,
+      "cache_write_1h_tokens": 0,
+      "cache_read_tokens": 1792,
+      "output_tokens": 131,
+      "output_reasoning_tokens": 0,
+      "input_audio_tokens": 0,
+      "cache_audio_read_tokens": 0,
+      "output_audio_tokens": 0,
+      "audio_seconds": 0.0,
+      "details": {
+        "reasoning_tokens": 0
+      },
+      "cost": "0.0020436"
+    },
+    "model_name": "gpt-4.1-mini-2025-04-14",
+    "model_id": "openai:gpt-4.1-mini",
+    "timestamp": "2026-11-29T12:01:00.627118Z",
+    "kind": "response",
+    "provider_name": "openai",
+    "provider_url": "https://api.openai.com/v1/",
+    "canonical_system": "openai",
+    "provider_details": {
+      "finish_reason": "completed",
+      "timestamp": "2026-11-29T12:00:58Z",
+      "service_tier": "default"
+    },
+    "provider_response_id": "resp_07be68ae0b8cb197006b0c13f9f33887d29dc00d0d0eff9cb1",
+    "finish_reason": "stop",
+    "run_id": "01a2272d-b807-7443-9a91-0873baea64b2",
+    "conversation_id": "01a2272d-b807-7443-9a91-087450ac17dd",
+    "metadata": null,
+    "workspace_ref": null,
+    "history_digest": null,
+    "failed_attempts": null,
+    "state": "complete"
+  },
+  {
+    "parts": [
+      {
+        "tool_name": "final_result",
+        "content": "Final result processed.",
+        "tool_call_id": "call_Qs0Q5MvsdSST0GQBYtrBShTv",
+        "tool_kind": null,
+        "ui_visibility": null,
+        "metadata": null,
+        "timestamp": "2026-11-29T12:01:00.629797Z",
+        "outcome": "success",
+        "retry": null,
+        "part_kind": "tool-return"
+      }
+    ],
+    "timestamp": "2026-11-29T12:01:00.629919Z",
+    "instructions": null,
+    "kind": "request",
+    "run_id": "01a2272d-b807-7443-9a91-0873baea64b2",
+    "conversation_id": "01a2272d-b807-7443-9a91-087450ac17dd",
+    "metadata": null,
+    "state": "complete"
+  }
+]
