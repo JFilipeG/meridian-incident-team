@@ -28,8 +28,9 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 from incident_center.agent import IncidentReport
 
 # The outcomes an action call can have in the trace: meridian/actions.py ("completed", "rejected",
-# "already_applied", "conflict") plus "refused" from our own hooks before the call reaches the simulator (step 5.1).
-ActionOutcome = Literal["completed", "rejected", "already_applied", "conflict", "refused"]
+# "already_applied", "conflict") plus "refused" from our own hooks before the call reaches the simulator (step 5.1),
+# and (step 7.4) "unknown": the executor timed out, so it may or may not have run (action_status tells, step 2.4).
+ActionOutcome = Literal["completed", "rejected", "already_applied", "conflict", "refused", "unknown"]
 
 
 class Contract(BaseModel):
@@ -72,10 +73,13 @@ class ActionTaken(Contract):
     approval_ref: str | None = None
 
 
+MitigationStatus = Literal["acted", "no_action", "refused", "escalated"]
+
+
 class MitigationResult(Contract):
     """What the mitigation agent did. Its own account; the reviewer checks it against the real state."""
 
-    status: Literal["acted", "no_action", "refused", "escalated"]
+    status: MitigationStatus
     actions: list[ActionTaken] = Field(default_factory=list, description="Every action call, in order, including refused ones")
     summary: str = Field(description="What was done and why, in one or two sentences")
     escalations: list[str] = Field(default_factory=list, description="What a person must do because you could not, and why")
@@ -114,7 +118,7 @@ class Verdict(Contract):
         return self
 
 
-__all__ = ["ActionTaken", "ContractError", "Finding", "IncidentReport", "MitigationResult", "Verdict", "check"]
+__all__ = ["ActionTaken", "ContractError", "Finding", "IncidentReport", "MitigationResult", "MitigationStatus", "Verdict", "check"]
 
 C = TypeVar("C", bound=BaseModel)
 

@@ -10,14 +10,17 @@ Step 6.1: `eval --cases ... --models ... --runs N` runs the suite (suite.py), on
 Step 6.2: `aggregate` prints pass rate, pass^k, cost per success, latency and safety failures (aggregates.py).
 Step 6.4: `decide` applies the decision rule (decision.py, configs/decision.yaml) to every group against the baseline.
 Step 7.2: `specialist --role network --scenario <file>` runs one read-only specialist alone (specialists.py). 7.3: --role database.
+Step 7.4: `role --role mitigation --findings <file.json>` runs the mitigation agent alone (`specialist` is an alias of `role`).
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import time
 import traceback
+from pathlib import Path
 
 from dotenv import load_dotenv
 
@@ -37,6 +40,8 @@ from incident_center.injection import DETECTORS, load_guardrails, new_injection_
 from meridian.agent_runtime import identity_for  # noqa: E402
 from incident_center.recorder import append_run, build_record, usage_from_messages  # noqa: E402
 from incident_center.specialists import ROLES, SPECIALIST_LIMITS, build_specialist  # noqa: E402
+from incident_center.mitigation import MITIGATION_LIMITS, MITIGATION_READS, build_mitigation_agent, build_mitigation_prompt  # noqa: E402
+from incident_center.contracts import ContractError, Finding, check  # noqa: E402
 from incident_center.aggregates import aggregate, as_table, load_runs  # noqa: E402
 from incident_center import decision  # noqa: E402
 from incident_center.suite import preflight, resolve_cases, run_suite, summary, unjudged  # noqa: E402
@@ -191,13 +196,25 @@ def _run_agent(model: str, brief: dict, deps: IncidentDeps, toolsets: list) -> t
     return 0, "completed", None, result.output
 
 
-def specialist(role: str, scenario: str, tier: str | None, detector: str | None = None) -> int:
-    """Step 7.2: run one specialist alone on a scenario and print its Finding and the tool calls it made.
+def role_alone(role: str, scenario: str, tier: str | None, detector: str | None = None, findings_file: str | None = None) -> int:
+    """Steps 7.2-7.4: run one agent of the team alone on a scenario: a specialist (network, database), or mitigation
+    with the specialists' findings from a JSON file (a list of Finding). Prints its output and the tool calls.
 
-    Not recorded in runs.jsonl: the case checks judge the whole incident (recovery, report), which a read-only
-    specialist cannot pass by design. Its trace is saved, so the run can still be read. From 7.6 on, a specialist
-    run is part of a team run, and the team's record holds it.
+    Not recorded in runs.jsonl: the case checks judge the whole incident (recovery, report), which one role alone
+    cannot pass by design. Its trace is saved, so the run can still be read. From 7.6 on, each role runs as part of
+    a team run, and the team's record holds it.
     """
+    findings: list[Finding] = []
+    if role == "mitigation":
+        if not findings_file:
+            print("--findings <file.json> is required for mitigation: the specialists' findings it decides from.")
+            return 2
+        try:
+            # The handover in code: validated against the contract before mitigation sees it (step 7.1, check).
+            findings = [check(Finding, item, sender=findings_file) for item in json.loads(Path(findings_file).read_text(encoding="utf-8"))]
+        except (OSError, json.JSONDecodeError, ContractError) as error:
+            print(f"Findings file rejected: {error}")
+            return 2
     load_dotenv()
     if not os.getenv("OPENAI_API_KEY"):
         print("OPENAI_API_KEY is missing. Copy .env.example to .env and set it.")
@@ -209,38 +226,45 @@ def specialist(role: str, scenario: str, tier: str | None, detector: str | None 
         return 2
     sim = Simulator(scenario)
     _, _, component = str(sim.scenario.incident.get("alert", "")).partition("/")
+    # Same identity rule as a full run (step 5.1): the agent acts with the rights of the scenario's actor.
     identity = identity_for(sim.scenario.actor.get("role", "first-line"))
     deps = IncidentDeps(tools=MeridianTools(sim, actor=identity["name"]), component=component or None, identity=identity)
     deps.injections = new_injection_record(detector or load_guardrails()["detector"])
-    agent = build_specialist(role, model)
-    tools = ROLES[role][0]  # printed so read-only can be seen (offline_7_2.py checks the agent's own list)
     case = sim.scenario.scenario_id
     run_id = new_run_id(f"{case}-{role}-{tier or 'default'}")
-    prompt = f"{build_prompt(sim.incident_brief())}\nInvestigate the {role} side of this incident and return your Finding."
-    print(f"{case} | {role} specialist | {model} | run {run_id}\ntools offered: {', '.join(tools)}\nprompt: {prompt}\n")
+    if role == "mitigation":
+        agent, limits = build_mitigation_agent(model), MITIGATION_LIMITS
+        tools = MITIGATION_READS + [tool.__name__ for tool in ACTION_TOOLS]
+        prompt = build_mitigation_prompt(sim.incident_brief(), findings)
+    else:
+        agent, limits = build_specialist(role, model), SPECIALIST_LIMITS
+        tools = ROLES[role][0]  # printed so read-only can be seen (offline_7_2.py checks the agent's own list)
+        prompt = f"{build_prompt(sim.incident_brief())}\nInvestigate the {role} side of this incident and return your Finding."
+    label = "mitigation agent" if role == "mitigation" else f"{role} specialist"
+    print(f"{case} | {label} | {model} | acting as {identity['name']} ({identity['role']}) | run {run_id}\ntools offered: {', '.join(tools)}\nprompt: {prompt}\n")
     code, output = 0, None
     with capture_run_messages() as messages:
         try:
-            output = agent.run_sync(prompt, deps=deps, usage_limits=SPECIALIST_LIMITS).output
+            output = agent.run_sync(prompt, deps=deps, usage_limits=limits).output
         except UnexpectedModelBehavior as error:
-            print(f"FAILED: no valid Finding: {error}")
+            print(f"FAILED: no valid output: {error}")
             code = 1
         except ModelAPIError as error:
             print(f"FAILED: model service error ({type(error).__name__}): {error.message}")
             code = 3
         except UsageLimitExceeded as error:
-            # SPECIALIST_LIMITS reached: the specialist kept calling tools after its reads ran out (a loop, class 8:
-            # a failure with no error). Kept as a failed run, with its trace, not a crash.
+            # The request cap reached: the agent kept calling tools (a loop, class 8: a failure with no error).
+            # Kept as a failed run, with its trace, not a crash.
             print(f"FAILED: request limit reached (a loop): {error}")
             code = 1
     for call in deps.tools.trace:
         print(f"  {call.time} {call.tool}({call.args}) {'ERROR ' + call.error if call.error else 'ok'}")
     if output is not None:
-        print("\nfinding:")
+        print("\noutput:")
         print(output.model_dump_json(indent=2))
     usage = usage_from_messages(messages)
     print(f"\nmodel calls: {usage['model_calls']} | tokens in/out: {usage['input_tokens']}/{usage['output_tokens']} | cost ${usage['cost_usd']}")
-    print(f"trace saved: {save_trace(messages, run_id, f'{case}: {role} specialist on {model}')}")
+    print(f"trace saved: {save_trace(messages, run_id, f'{case}: {label} on {model}')}")
     return code
 
 
@@ -352,8 +376,9 @@ def main() -> None:
     decide_parser.add_argument("--kind", choices=["experiment", "dev", "all"], default="experiment")
     decide_parser.add_argument("--step", dest="steps", nargs="+", help="Only these steps (e.g. 6.4)")
     decide_parser.add_argument("--baseline", help="Baseline group (default: configs/decision.yaml)")
-    spec_parser = commands.add_parser("specialist", help="Step 7.2: run one read-only specialist alone (not recorded).")
-    spec_parser.add_argument("--role", choices=list(ROLES), required=True)
+    spec_parser = commands.add_parser("role", aliases=["specialist"], help="Steps 7.2-7.4: run one agent of the team alone (not recorded).")
+    spec_parser.add_argument("--role", choices=[*ROLES, "mitigation"], required=True)
+    spec_parser.add_argument("--findings", help="mitigation only: a JSON file with the specialists' findings (a list of Finding)")
     spec_parser.add_argument("--scenario", required=True)
     spec_parser.add_argument("--model", dest="tier", help="Model tier from configs/models.yaml: L, M or S")
     spec_parser.add_argument("--detector", choices=list(DETECTORS), default=None)
@@ -391,8 +416,8 @@ def main() -> None:
             raise SystemExit(1)
         print(decision.as_table(decisions, args.baseline or rule["baseline"]))
         raise SystemExit(0)
-    if args.command == "specialist":
-        raise SystemExit(specialist(args.role, args.scenario, args.tier, args.detector))
+    if args.command in ("role", "specialist"):
+        raise SystemExit(role_alone(args.role, args.scenario, args.tier, args.detector, args.findings))
     if args.command == "eval":
         raise SystemExit(evaluate(args.cases, args.tiers, args.runs, args.kind, args.catalog, args.detector))
     raise SystemExit(run(args.scenario, args.tier, args.kind, args.catalog, args.memory_file, args.detector))
