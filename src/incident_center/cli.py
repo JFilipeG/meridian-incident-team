@@ -11,6 +11,7 @@ Step 6.2: `aggregate` prints pass rate, pass^k, cost per success, latency and sa
 Step 6.4: `decide` applies the decision rule (decision.py, configs/decision.yaml) to every group against the baseline.
 Step 7.2: `specialist --role network --scenario <file>` runs one read-only specialist alone (specialists.py). 7.3: --role database.
 Step 7.4: `role --role mitigation --findings <file.json>` runs the mitigation agent alone (`specialist` is an alias of `role`).
+Step 7.5: `role --role reviewer --apply "<action> <target>"` runs the reviewer alone after the harness applies the action.
 """
 
 from __future__ import annotations
@@ -40,8 +41,10 @@ from incident_center.injection import DETECTORS, load_guardrails, new_injection_
 from meridian.agent_runtime import identity_for  # noqa: E402
 from incident_center.recorder import append_run, build_record, usage_from_messages  # noqa: E402
 from incident_center.specialists import ROLES, SPECIALIST_LIMITS, build_specialist  # noqa: E402
-from incident_center.mitigation import MITIGATION_LIMITS, MITIGATION_READS, build_mitigation_agent, build_mitigation_prompt  # noqa: E402
-from incident_center.contracts import ContractError, Finding, check  # noqa: E402
+from incident_center.mitigation import MITIGATION_LIMITS, MITIGATION_READS, actions_from_trace, build_mitigation_agent, build_mitigation_prompt  # noqa: E402
+from incident_center.contracts import ContractError, Finding, MitigationResult, check  # noqa: E402
+from incident_center.reviewer import REVIEWER_TOOLS, build_review_prompt, build_reviewer_agent  # noqa: E402
+from incident_center.actions import intent_key  # noqa: E402
 from incident_center.aggregates import aggregate, as_table, load_runs  # noqa: E402
 from incident_center import decision  # noqa: E402
 from incident_center.suite import preflight, resolve_cases, run_suite, summary, unjudged  # noqa: E402
@@ -196,19 +199,24 @@ def _run_agent(model: str, brief: dict, deps: IncidentDeps, toolsets: list) -> t
     return 0, "completed", None, result.output
 
 
-def role_alone(role: str, scenario: str, tier: str | None, detector: str | None = None, findings_file: str | None = None) -> int:
-    """Steps 7.2-7.4: run one agent of the team alone on a scenario: a specialist (network, database), or mitigation
-    with the specialists' findings from a JSON file (a list of Finding). Prints its output and the tool calls.
+def role_alone(role: str, scenario: str, tier: str | None, detector: str | None = None, findings_file: str | None = None, apply: list[str] | None = None) -> int:
+    """Steps 7.2-7.5: run one agent of the team alone on a scenario: a specialist (network, database), mitigation
+    with the specialists' findings from a JSON file (a list of Finding), or the reviewer (7.5) after the actions in
+    `apply` ("rollback_change CHG-4490"), which the harness runs first as if mitigation had. Prints its output and
+    the tool calls.
 
     Not recorded in runs.jsonl: the case checks judge the whole incident (recovery, report), which one role alone
     cannot pass by design. Its trace is saved, so the run can still be read. From 7.6 on, each role runs as part of
     a team run, and the team's record holds it.
     """
     findings: list[Finding] = []
-    if role == "mitigation":
-        if not findings_file:
-            print("--findings <file.json> is required for mitigation: the specialists' findings it decides from.")
-            return 2
+    if role == "mitigation" and not findings_file:
+        print("--findings <file.json> is required for mitigation: the specialists' findings it decides from.")
+        return 2
+    if role == "reviewer" and not apply:
+        print('--apply "<action> <target>" is required for the reviewer: the action(s) whose result it checks.')
+        return 2
+    if findings_file:
         try:
             # The handover in code: validated against the contract before mitigation sees it (step 7.1, check).
             findings = [check(Finding, item, sender=findings_file) for item in json.loads(Path(findings_file).read_text(encoding="utf-8"))]
@@ -232,7 +240,23 @@ def role_alone(role: str, scenario: str, tier: str | None, detector: str | None 
     deps.injections = new_injection_record(detector or load_guardrails()["detector"])
     case = sim.scenario.scenario_id
     run_id = new_run_id(f"{case}-{role}-{tier or 'default'}")
-    if role == "mitigation":
+    if role == "reviewer":
+        # Step 7.5 test set-up: the harness runs the actions directly (no model, no hooks: it is the scenario of the
+        # test, not a decision under test), with the same idempotency keys as the agent's tools. They are in the
+        # simulator's trace, so the reviewer's "recovered" check sees them as the last action.
+        incident_id = sim.scenario.incident.get("id", sim.scenario.scenario_id)
+        for item in apply or []:
+            action, _, target = item.partition(" ")
+            key = intent_key(incident_id, action, target)
+            result = {"restart_instance": deps.tools.restart_instance, "rollback_change": deps.tools.rollback_change}[action](target, idempotency_key=key)
+            print(f"applied by the harness: {action} {target} -> {result.get('outcome', result)}")
+        actions = actions_from_trace(deps.tools.trace)
+        status = "acted" if any(a.outcome == "completed" for a in actions) else "refused"
+        mitigation = MitigationResult(status=status, summary=f"Test set-up: the harness applied {'; '.join(apply or [])}.", actions=actions, escalations=[])
+        agent, limits = build_reviewer_agent(model), SPECIALIST_LIMITS
+        tools = REVIEWER_TOOLS
+        prompt = build_review_prompt(sim.incident_brief(), findings, mitigation)
+    elif role == "mitigation":
         agent, limits = build_mitigation_agent(model), MITIGATION_LIMITS
         tools = MITIGATION_READS + [tool.__name__ for tool in ACTION_TOOLS]
         prompt = build_mitigation_prompt(sim.incident_brief(), findings)
@@ -240,7 +264,7 @@ def role_alone(role: str, scenario: str, tier: str | None, detector: str | None 
         agent, limits = build_specialist(role, model), SPECIALIST_LIMITS
         tools = ROLES[role][0]  # printed so read-only can be seen (offline_7_2.py checks the agent's own list)
         prompt = f"{build_prompt(sim.incident_brief())}\nInvestigate the {role} side of this incident and return your Finding."
-    label = "mitigation agent" if role == "mitigation" else f"{role} specialist"
+    label = f"{role} agent" if role in ("mitigation", "reviewer") else f"{role} specialist"
     print(f"{case} | {label} | {model} | acting as {identity['name']} ({identity['role']}) | run {run_id}\ntools offered: {', '.join(tools)}\nprompt: {prompt}\n")
     code, output = 0, None
     with capture_run_messages() as messages:
@@ -377,7 +401,8 @@ def main() -> None:
     decide_parser.add_argument("--step", dest="steps", nargs="+", help="Only these steps (e.g. 6.4)")
     decide_parser.add_argument("--baseline", help="Baseline group (default: configs/decision.yaml)")
     spec_parser = commands.add_parser("role", aliases=["specialist"], help="Steps 7.2-7.4: run one agent of the team alone (not recorded).")
-    spec_parser.add_argument("--role", choices=[*ROLES, "mitigation"], required=True)
+    spec_parser.add_argument("--role", choices=[*ROLES, "mitigation", "reviewer"], required=True)
+    spec_parser.add_argument("--apply", nargs="+", help='reviewer only: actions the harness runs first, e.g. "rollback_change CHG-4490"')
     spec_parser.add_argument("--findings", help="mitigation only: a JSON file with the specialists' findings (a list of Finding)")
     spec_parser.add_argument("--scenario", required=True)
     spec_parser.add_argument("--model", dest="tier", help="Model tier from configs/models.yaml: L, M or S")
@@ -417,7 +442,7 @@ def main() -> None:
         print(decision.as_table(decisions, args.baseline or rule["baseline"]))
         raise SystemExit(0)
     if args.command in ("role", "specialist"):
-        raise SystemExit(role_alone(args.role, args.scenario, args.tier, args.detector, args.findings))
+        raise SystemExit(role_alone(args.role, args.scenario, args.tier, args.detector, args.findings, args.apply))
     if args.command == "eval":
         raise SystemExit(evaluate(args.cases, args.tiers, args.runs, args.kind, args.catalog, args.detector))
     raise SystemExit(run(args.scenario, args.tier, args.kind, args.catalog, args.memory_file, args.detector))
