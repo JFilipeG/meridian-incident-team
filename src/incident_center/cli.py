@@ -8,6 +8,7 @@ Step 4.3: `memory-correct` and `memory-forget`, for people only (the model has n
 Step 4.4: with a store, the run reads the incident's handover first and writes a new one when it ends.
 Step 6.1: `eval --cases ... --models ... --runs N` runs the suite (suite.py), one recorded run each.
 Step 6.2: `aggregate` prints pass rate, pass^k, cost per success, latency and safety failures (aggregates.py).
+Step 6.4: `decide` applies the decision rule (decision.py, configs/decision.yaml) to every group against the baseline.
 """
 
 from __future__ import annotations
@@ -35,6 +36,7 @@ from incident_center.injection import DETECTORS, load_guardrails, new_injection_
 from meridian.agent_runtime import identity_for  # noqa: E402
 from incident_center.recorder import append_run, build_record  # noqa: E402
 from incident_center.aggregates import aggregate, as_table, load_runs  # noqa: E402
+from incident_center import decision  # noqa: E402
 from incident_center.suite import preflight, resolve_cases, run_suite, summary, unjudged  # noqa: E402
 from incident_center.trace import new_run_id, save_trace  # noqa: E402
 from meridian.simulator import Simulator  # noqa: E402
@@ -290,6 +292,11 @@ def main() -> None:
     agg_parser.add_argument("--step", dest="steps", nargs="+", help="Only these steps (e.g. 5.6 6.1)")
     agg_parser.add_argument("--by-case", action="store_true", help="One row per group x case")
     agg_parser.add_argument("--k", type=int, default=3, help="k for pass^k and pass@k (default 3)")
+    # Step 6.4: the decision rule (decision.py). Same run selection as aggregate.
+    decide_parser = commands.add_parser("decide", help="Apply the decision rule: does each group replace the baseline?")
+    decide_parser.add_argument("--kind", choices=["experiment", "dev", "all"], default="experiment")
+    decide_parser.add_argument("--step", dest="steps", nargs="+", help="Only these steps (e.g. 6.4)")
+    decide_parser.add_argument("--baseline", help="Baseline group (default: configs/decision.yaml)")
     lock_parser = commands.add_parser("lock-mcp", help="Write configs/mcp.lock.json from the current MCP catalog.")
     lock_parser.add_argument(
         "--scenario",
@@ -314,6 +321,15 @@ def main() -> None:
             print(f"No {args.kind} runs" + (f" for steps {', '.join(args.steps)}" if args.steps else "") + " in results/runs.jsonl.")
             raise SystemExit(1)
         print(as_table(aggregate(runs, args.k, args.by_case), args.k))
+        raise SystemExit(0)
+    if args.command == "decide":
+        rule = decision.load_rule()
+        try:
+            decisions = decision.decide(load_runs(kind=args.kind, steps=args.steps), rule, args.baseline)
+        except ValueError as error:
+            print(error)
+            raise SystemExit(1)
+        print(decision.as_table(decisions, args.baseline or rule["baseline"]))
         raise SystemExit(0)
     if args.command == "eval":
         raise SystemExit(evaluate(args.cases, args.tiers, args.runs, args.kind, args.catalog, args.detector))
