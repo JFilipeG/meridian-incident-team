@@ -117,12 +117,14 @@ def summary(results: list[SuiteRun]) -> str:
     groups: dict[tuple[str, str], list[SuiteRun]] = {}
     for item in results:
         groups.setdefault((item.case, item.tier), []).append(item)
-    lines = ["", "case | model | passed / recorded | outcomes"]
+    lines = ["", "case | model | passed / judged | outcomes"]
     for (case, tier), items in groups.items():
-        records = [i.record for i in items if i.record]
-        passed = sum(1 for r in records if r["passed"])
+        # Judged = recorded with passed True or False. A service error or a case without checks has passed None:
+        # it is not a wrong answer, so it is not counted as a failure (same rule as the recorder, step 1.4).
+        judged = [i.record for i in items if i.record and i.record["passed"] is not None]
+        passed = sum(1 for r in judged if r["passed"])
         outcomes = ", ".join(i.record["outcome"] if i.record else "NOT RECORDED" for i in items)  # in repetition order
-        lines.append(f"{case} | {tier} | {passed}/{len(records)} | {outcomes}")
+        lines.append(f"{case} | {tier} | {passed}/{len(judged)} | {outcomes}")
     costs = [i.record["cost_usd"] for i in results if i.record]
     total = "unknown" if any(c is None for c in costs) else f"${sum(costs):.4f}"
     missing = sum(1 for i in results if not i.record)
