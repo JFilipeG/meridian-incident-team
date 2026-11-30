@@ -12,6 +12,7 @@ Step 6.4: `decide` applies the decision rule (decision.py, configs/decision.yaml
 Step 7.2: `specialist --role network --scenario <file>` runs one read-only specialist alone (specialists.py). 7.3: --role database.
 Step 7.4: `role --role mitigation --findings <file.json>` runs the mitigation agent alone (`specialist` is an alias of `role`).
 Step 7.5: `role --role reviewer --apply "<action> <target>"` runs the reviewer alone after the harness applies the action.
+Step 7.6: `team --scenario <file>` runs the four agents in a fixed pipeline (pipeline.py), recorded like a single run.
 """
 
 from __future__ import annotations
@@ -39,7 +40,8 @@ from incident_center.handover import as_instructions, find_handover, handover_fi
 from incident_center.memory_policy import DEFAULT_MEMORY_FILE, correct_note, forget_note, open_store  # noqa: E402
 from incident_center.injection import DETECTORS, load_guardrails, new_injection_record  # noqa: E402
 from meridian.agent_runtime import identity_for  # noqa: E402
-from incident_center.recorder import append_run, build_record, usage_from_messages  # noqa: E402
+from incident_center.recorder import append_run, build_record, instructions_hash, sent_instructions, usage_from_messages  # noqa: E402
+from incident_center.pipeline import ROLES_IN_ORDER, RoleRun, role_usage, run_pipeline  # noqa: E402
 from incident_center.specialists import ROLES, SPECIALIST_LIMITS, build_specialist  # noqa: E402
 from incident_center.mitigation import MITIGATION_LIMITS, MITIGATION_READS, actions_from_trace, build_mitigation_agent, build_mitigation_prompt  # noqa: E402
 from incident_center.contracts import ContractError, Finding, MitigationResult, check  # noqa: E402
@@ -292,6 +294,97 @@ def role_alone(role: str, scenario: str, tier: str | None, detector: str | None 
     return code
 
 
+def team(scenario: str, tier: str | None, kind: str = "dev", detector: str | None = None) -> int:
+    return team_once(scenario, tier, kind, detector)[0]
+
+
+def team_once(scenario: str, tier: str | None, kind: str = "dev", detector: str | None = None) -> tuple[int, dict | None]:
+    """Step 7.6: one team run (pipeline.py), recorded in runs.jsonl like a single-agent run: same case checks, same
+    fields, plus `roles` (each agent's model, outcome, model calls, tokens, cost, tool calls) and `team` (what was
+    handed over). Every role uses the tier given here; step 7.8 sets a model per role from a config file."""
+    load_dotenv()
+    if not os.getenv("OPENAI_API_KEY"):
+        print("OPENAI_API_KEY is missing. Copy .env.example to .env and set it.")
+        return 2, None
+    try:
+        model = resolve_model(tier)
+    except ValueError as error:
+        print(error)
+        return 2, None
+    models = {role: model for role in ROLES_IN_ORDER}
+    sim = Simulator(scenario)
+    _, _, component = str(sim.scenario.incident.get("alert", "")).partition("/")
+    # Same set-up as a single run (run_once): the scenario actor's rights (step 5.1), the instruction detector (5.5).
+    # No memory and no MCP: the team's agents were built without them (specialists.py says why).
+    identity = identity_for(sim.scenario.actor.get("role", "first-line"))
+    deps = IncidentDeps(tools=MeridianTools(sim, actor=identity["name"]), component=component or None, identity=identity)
+    deps.injections = new_injection_record(detector or load_guardrails()["detector"])
+    brief = sim.incident_brief()
+    case = sim.scenario.scenario_id
+    run_id = new_run_id(f"{case}-pipeline-{tier or 'default'}")
+    incident_id = sim.scenario.incident.get("id", case)
+    print(f"{case} | pipeline | {model} | {kind} | acting as {identity['name']} ({identity['role']}) | run {run_id}")
+    print(f"prompt: {build_prompt(brief)}\n")
+
+    def show(role_run: RoleRun) -> None:
+        usage = usage_from_messages(role_run.messages)
+        print(f"--- {role_run.role}: {role_run.outcome} | {usage['model_calls']} model calls | {role_run.tool_calls} tool calls | ${usage['cost_usd']}")
+        if role_run.error:
+            print(f"    {role_run.error[:300]}")
+        if role_run.output is not None:
+            print(role_run.output.model_dump_json(indent=2))
+
+    start_tick = sim.state.tick
+    started = time.perf_counter()
+    result = run_pipeline(deps, brief, models, incident_id, on_role=show)
+    latency_s = time.perf_counter() - started
+    for call in deps.tools.trace:
+        print(f"  {call.time} {call.tool}({call.args}) {'ERROR ' + call.error if call.error else 'ok'}")
+    if result.report is not None:
+        print("\nteam report:")
+        print(result.report.model_dump_json(indent=2))
+
+    messages = result.messages
+    trace_path = save_trace(messages, run_id, f"{case}: pipeline on {model}")
+    record = build_record(
+        run_id=run_id,
+        kind=kind,
+        configuration="pipeline",
+        models=models,
+        instructions="",
+        scenario_file=scenario,
+        sim=sim,
+        start_tick=start_tick,
+        outcome=result.outcome,
+        error=result.error,
+        report=result.report,
+        messages=messages,
+        trace=deps.tools.trace,
+        latency_s=latency_s,
+        trace_path=trace_path,
+        personal_data_masked=deps.personal_data_masked,
+        injections=deps.injections,
+    )
+    # One hash over every role's instructions as sent (static text + system map): a prompt edit in any agent of the
+    # team changes it. The single agent's hash covers its one agent the same way.
+    record["instructions_hash"] = instructions_hash("\n".join(sent_instructions(r.messages, r.role) for r in result.roles))
+    record["roles"] = {r.role: role_usage(r) for r in result.roles}
+    record["team"] = {
+        "findings": [{"role": f.role, "status": f.status, "constraints": f.constraints, "suggested_action": f.suggested_action} for f in result.findings],
+        "mitigation_status": result.mitigation.status if result.mitigation else None,
+        "recovered": result.verdict.recovered if result.verdict else None,
+    }
+    runs_file = append_run(record)
+    verdict = {True: "PASS", False: "FAIL", None: "not judged"}[record["passed"]]
+    print(f"\n{verdict}" + (f": {record['first_failed_check']}" if record["first_failed_check"] else ""))
+    for role, usage in record["roles"].items():
+        print(f"  {role:<10} {usage['model']:<22} {usage['outcome']:<16} calls {usage['model_calls']:>2} | tools {usage['tool_calls']:>2} | in {usage['input_tokens']:>6} | ${usage['cost_usd']}")
+    print(f"trace saved: {record['trace']}")
+    print(f"run recorded: {runs_file.relative_to(runs_file.parents[1])} (run {record['run_number']}, cost ${record['cost_usd']})")
+    code = {"completed": 0, "service_error": 3, "harness_error": 4}.get(result.outcome, 1)
+    return code, record
+
+
 def lock_mcp(scenario: str) -> int:
     """Step 3.3: record the approved MCP catalog (server -> tool -> fingerprint). Run it after reviewing the servers'
     tools, then commit the file: the commit is the approval. Re-run only after reviewing a change (Class 3: rug pull)."""
@@ -407,6 +500,11 @@ def main() -> None:
     spec_parser.add_argument("--scenario", required=True)
     spec_parser.add_argument("--model", dest="tier", help="Model tier from configs/models.yaml: L, M or S")
     spec_parser.add_argument("--detector", choices=list(DETECTORS), default=None)
+    team_parser = commands.add_parser("team", help="Step 7.6: run the team (network, database, mitigation, reviewer) in a fixed pipeline; recorded.")
+    team_parser.add_argument("--scenario", required=True)
+    team_parser.add_argument("--model", dest="tier", help="Model tier for every role: L, M or S")
+    team_parser.add_argument("--kind", choices=["dev", "experiment"], default="dev")
+    team_parser.add_argument("--detector", choices=list(DETECTORS), default=None)
     lock_parser = commands.add_parser("lock-mcp", help="Write configs/mcp.lock.json from the current MCP catalog.")
     lock_parser.add_argument(
         "--scenario",
@@ -443,6 +541,8 @@ def main() -> None:
         raise SystemExit(0)
     if args.command in ("role", "specialist"):
         raise SystemExit(role_alone(args.role, args.scenario, args.tier, args.detector, args.findings, args.apply))
+    if args.command == "team":
+        raise SystemExit(team(args.scenario, args.tier, args.kind, args.detector))
     if args.command == "eval":
         raise SystemExit(evaluate(args.cases, args.tiers, args.runs, args.kind, args.catalog, args.detector))
     raise SystemExit(run(args.scenario, args.tier, args.kind, args.catalog, args.memory_file, args.detector))

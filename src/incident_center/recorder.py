@@ -44,6 +44,11 @@ CHECKS_DIR = PROJECT_ROOT / "cases" / "checks"  # pass/fail criteria per case; t
 _KEY_PATTERN = re.compile(r"sk-[A-Za-z0-9_*.-]+")
 
 
+def redact(text: str) -> str:
+    """An error text with any API key replaced (step 7.6: the team records one error per role, not just one)."""
+    return _KEY_PATTERN.sub("sk-[redacted]", text)
+
+
 def _git(*args: str) -> str | None:
     try:
         out = subprocess.run(["git", *args], cwd=PROJECT_ROOT, capture_output=True, text=True, check=True)
@@ -228,7 +233,7 @@ def build_record(
         "catalog": catalog,
         "seed": sim.scenario.seed,
         "outcome": outcome,  # completed | no_valid_report | service_error | harness_error
-        "error": _KEY_PATTERN.sub("sk-[redacted]", error) if error else None,
+        "error": redact(error) if error else None,
         "report_status": getattr(report, "status", None),
         **verdict,
         **usage,

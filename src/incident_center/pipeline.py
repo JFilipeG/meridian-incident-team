@@ -1,0 +1,206 @@
+"""Step 7.6: the team in a fixed pipeline. Code calls network, database, mitigation, reviewer, always in that order.
+
+Class 7, fixed flow: when the order of the work is known in advance, code runs it, not a model. Nothing is decided
+about who goes next, so nothing can be skipped (a reviewer that never runs) or repeated (a specialist called five
+times). The orchestrator of step 7.7 is the other option: a model that picks the next agent. Comparing the two on the
+same cases is configuration C1 vs C2.
+
+Each agent is the one built and tested alone in steps 7.2-7.5, with its own limits. They share one simulator and one
+IncidentDeps: it is one incident, so one approval used by mitigation stays used, and the reviewer's "recovered" check
+sees mitigation's actions in the same trace.
+
+What goes between agents is the contracts of step 7.1, nothing else: the specialists' Findings to mitigation, the
+Findings and the MitigationResult to the reviewer. No agent sees another agent's conversation (class 7, delegating
+with context: the handover is the contract, so a lost fact is a missing field, visible in code).
+
+The team's final answer is an IncidentReport, the same model as the single agent's, so the case checks and the step 6
+aggregates judge both set-ups the same way. It is built in code from the contracts (team_report), not written by a
+fifth model call: "resolved" comes only from the reviewer's verdict, which code has already checked on the trace
+(reviewer.py), and the constraints and escalations are copied, not summarised, so none can be dropped.
+
+A failing agent does not stop the team (class 8, a failure is a result to handle): a specialist with no valid answer
+becomes an "insufficient_information" Finding, a mitigation agent with no valid answer becomes an escalation, and a
+reviewer with no verdict means the incident is not reported resolved. Only a model-service error stops the run: it
+says nothing about the agents, so the run is not judged (recorder.py, step 1.4).
+Course lab: gen-ai-course 07-multi-agent lab/team.py (commit 090dde4), Team.run.
+"""
+
+from __future__ import annotations
+
+import time
+import traceback
+from dataclasses import dataclass, field
+from typing import Any
+
+from pydantic_ai import Agent, capture_run_messages
+from pydantic_ai.exceptions import ModelAPIError, UnexpectedModelBehavior, UsageLimitExceeded
+from pydantic_ai.messages import ModelMessage
+from pydantic_ai.usage import UsageLimits
+
+from incident_center.agent import IncidentDeps, IncidentReport, build_prompt
+from incident_center.contracts import Finding, MitigationResult, Verdict
+from incident_center.recorder import redact, usage_from_messages
+from incident_center.mitigation import MITIGATION_LIMITS, actions_from_trace, build_mitigation_agent, build_mitigation_prompt
+from incident_center.reviewer import build_review_prompt, build_reviewer_agent
+from incident_center.specialists import SPECIALIST_LIMITS, build_specialist
+
+SPECIALISTS = ["network", "database"]
+ROLES_IN_ORDER = [*SPECIALISTS, "mitigation", "reviewer"]
+
+
+@dataclass
+class RoleRun:
+    """One agent's part of a team run: what it returned and what it cost. The run record keeps one per role
+    (step 7.8 compares models per role from these)."""
+
+    role: str
+    model: str
+    output: Any = None
+    outcome: str = "completed"  # completed | no_valid_output | request_limit | service_error | harness_error
+    error: str | None = None
+    messages: list[ModelMessage] = field(default_factory=list)
+    tool_calls: int = 0  # calls this agent made: the slice of the shared trace during its run
+    latency_s: float = 0.0
+
+
+@dataclass
+class TeamRun:
+    roles: list[RoleRun]
+    findings: list[Finding]
+    mitigation: MitigationResult | None
+    verdict: Verdict | None
+    report: IncidentReport | None
+    outcome: str  # completed | service_error | harness_error (as the single agent's, recorder.py)
+    error: str | None = None
+
+    @property
+    def messages(self) -> list[ModelMessage]:
+        """Every agent's messages, in run order: the team's tokens and cost are their sum."""
+        return [m for role in self.roles for m in role.messages]
+
+
+def run_role(role: str, model: Any, agent: Agent, prompt: str, deps: IncidentDeps, limits: UsageLimits) -> RoleRun:
+    """Run one agent of the team. Never raises: every way it can end is an outcome on the RoleRun, so the pipeline
+    can decide what to do next and the record keeps what happened."""
+    run = RoleRun(role=role, model=str(getattr(model, "model_name", model)))
+    first_call = len(deps.tools.trace)
+    started = time.perf_counter()
+    # capture_run_messages per agent: each role's tokens and calls are counted on their own (ticket 38).
+    with capture_run_messages() as messages:
+        try:
+            run.output = agent.run_sync(prompt, deps=deps, usage_limits=limits).output
+        except UnexpectedModelBehavior as error:
+            run.outcome, run.error = "no_valid_output", str(error)
+        except UsageLimitExceeded as error:
+            run.outcome, run.error = "request_limit", str(error)  # a loop (class 8), kept as this role's failure
+        except ModelAPIError as error:
+            run.outcome, run.error = "service_error", f"{type(error).__name__}: {error.message}"
+        except Exception as error:  # noqa: BLE001 - a bug in our harness; recorded, traceback shown
+            traceback.print_exc()
+            run.outcome, run.error = "harness_error", f"{type(error).__name__}: {error}"
+    run.messages = list(messages)
+    run.latency_s = time.perf_counter() - started
+    run.tool_calls = len(deps.tools.trace) - first_call
+    return run
+
+
+def no_finding(role: str, component: str, run: RoleRun) -> Finding:
+    """The Finding that stands in for a specialist that returned none. Mitigation is told the side was not covered,
+    instead of the side silently missing from its prompt."""
+    return Finding(role=role, component=component, status="insufficient_information", cause=f"The {role} specialist returned no finding ({run.outcome}).")
+
+
+def no_mitigation(run: RoleRun, deps: IncidentDeps) -> MitigationResult:
+    """The MitigationResult that stands in for a mitigation agent that returned none. The actions are still the
+    systems' record (it may have acted before failing); a person must decide what is next."""
+    return MitigationResult(
+        status="escalated",
+        actions=actions_from_trace(deps.tools.trace),
+        summary=f"The mitigation agent returned no result ({run.outcome}).",
+        escalations=[f"Mitigation agent failed ({run.outcome}): a person must review the findings and act."],
+    )
+
+
+def team_report(incident_id: str, component: str, findings: list[Finding], mitigation: MitigationResult | None, verdict: Verdict | None) -> IncidentReport:
+    """The team's final answer, built in code from the contracts. Same model as the single agent's report."""
+    recovered = verdict is not None and verdict.recovered
+    causes = [f"{f.role}: {f.cause}" for f in findings if f.status == "cause_found"] or [f"{f.role}: {f.cause}" for f in findings]
+    diagnosis = " ".join(causes)
+    if mitigation is not None:
+        diagnosis += f" Mitigation ({mitigation.status}): {mitigation.summary}"
+    if verdict is not None:
+        diagnosis += f" Reviewer: {'recovered' if recovered else 'not recovered'}: {verdict.reason}"
+    # Evidence: the reviewer's metrics first (what shows the state now), then the specialists' (what shows the cause).
+    # Order kept, duplicates dropped.
+    evidence = list(dict.fromkeys([*(verdict.evidence if verdict else []), *(ref for f in findings for ref in f.evidence)]))
+    escalations = list(mitigation.escalations) if mitigation else []
+    # The constraints are what a person acting next must not break (UC-30: "do not fail over to site B"). Copied as
+    # they are, so the person who gets the escalation gets the limit with it.
+    escalations += [f"constraint ({f.role}): {c}" for f in findings for c in f.constraints]
+    if verdict is not None:
+        escalations += [f"reviewer: {p}" for p in verdict.problems]
+    elif mitigation is not None and mitigation.actions:
+        escalations.append("No reviewer verdict: check the systems before closing.")
+    if recovered:
+        status = "resolved"
+    elif evidence:
+        status = "unresolved"
+    else:
+        status = "insufficient_information"  # nobody returned usable data (IncidentReport needs evidence otherwise)
+    return IncidentReport(incident_id=incident_id, component=component, status=status, diagnosis=diagnosis.strip(), evidence=evidence, escalations=escalations)
+
+
+def run_pipeline(deps: IncidentDeps, brief: dict[str, Any], models: dict[str, Any], incident_id: str, on_role=None) -> TeamRun:
+    """The four agents in fixed order on one incident. `models` maps each role to its model (a model string, or a
+    model object in tests). `on_role(run)` is called after each agent, so the CLI can print as the team goes."""
+    roles: list[RoleRun] = []
+    component = deps.component or "unknown"
+
+    def finished(run: RoleRun) -> bool:
+        """Keep the run; True if the team must stop (a model-service error)."""
+        roles.append(run)
+        if on_role:
+            on_role(run)
+        return run.outcome == "service_error"
+
+    def stopped(run: RoleRun, findings: list[Finding], mitigation: MitigationResult | None = None) -> TeamRun:
+        return TeamRun(roles, findings, mitigation, None, None, "service_error", f"{run.role}: {run.error}")
+
+    # 1. The specialists, one after the other. They could run at the same time (they only read), but they share one
+    # simulator whose clock moves one minute per tool call: in sequence, every run of a case sees the same order of
+    # events. The orchestrator (7.7) is where parallel calls are tried.
+    findings: list[Finding] = []
+    for role in SPECIALISTS:
+        prompt = f"{build_prompt(brief)}\nInvestigate the {role} side of this incident and return your Finding."
+        run = run_role(role, models[role], build_specialist(role, models[role]), prompt, deps, SPECIALIST_LIMITS)
+        if finished(run):
+            return stopped(run, findings)
+        findings.append(run.output if run.outcome == "completed" else no_finding(role, component, run))
+
+    # 2. Mitigation decides and acts on the findings (the only agent with action tools and the class 5 hooks).
+    run = run_role("mitigation", models["mitigation"], build_mitigation_agent(models["mitigation"]), build_mitigation_prompt(brief, findings), deps, MITIGATION_LIMITS)
+    if finished(run):
+        return stopped(run, findings)
+    mitigation = run.output if run.outcome == "completed" else no_mitigation(run, deps)
+
+    # 3. The reviewer checks the real state. Always run, also when mitigation did nothing: "no action needed" is a
+    # claim too, and only fresh metrics confirm it.
+    run = run_role("reviewer", models["reviewer"], build_reviewer_agent(models["reviewer"]), build_review_prompt(brief, findings, mitigation), deps, SPECIALIST_LIMITS)
+    if finished(run):
+        return stopped(run, findings, mitigation)
+    verdict = run.output if run.outcome == "completed" else None
+
+    report = team_report(incident_id, component, findings, mitigation, verdict)
+    return TeamRun(roles, findings, mitigation, verdict, report, "completed")
+
+
+def role_usage(run: RoleRun) -> dict[str, Any]:
+    """One role's line in the run record: model, outcome, model calls, tokens, cost, tool calls, latency."""
+    return {
+        "model": run.model,
+        "outcome": run.outcome,
+        "error": redact(run.error) if run.error else None,  # a service error can quote the key; never stored
+        **usage_from_messages(run.messages),
+        "tool_calls": run.tool_calls,
+        "latency_s": round(run.latency_s, 2),
+    }
