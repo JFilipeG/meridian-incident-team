@@ -129,11 +129,16 @@ def no_finding(role: str, component: str, run: RoleRun) -> Finding:
 def no_mitigation(run: RoleRun, deps: IncidentDeps) -> MitigationResult:
     """The MitigationResult that stands in for a mitigation agent that returned none. The actions are still the
     systems' record (it may have acted before failing); a person must decide what is next."""
+    if run.outcome == "service_error":
+        # Step 9.2: its model failed, and the acting role does not fall back to another model (gateway.py).
+        escalation = f"Mitigation's model failed ({run.error}); the acting role has no fallback model by design: a person must review the findings and act."
+    else:
+        escalation = f"Mitigation agent failed ({run.outcome}): a person must review the findings and act."
     return MitigationResult(
         status="escalated",
         actions=actions_from_trace(deps.tools.trace),
         summary=f"The mitigation agent returned no result ({run.outcome}).",
-        escalations=[f"Mitigation agent failed ({run.outcome}): a person must review the findings and act."],
+        escalations=[escalation],
     )
 
 
@@ -174,13 +179,15 @@ def run_pipeline(deps: IncidentDeps, brief: dict[str, Any], models: dict[str, An
     component = deps.component or "unknown"
 
     def finished(run: RoleRun) -> bool:
-        """Keep the run; True if the team must stop (a model-service error)."""
+        """Keep the run; True if the team must stop (a model-service error, step 1.4: says nothing about the agents).
+        Step 9.2: not for mitigation. Its model has no fallback by design (gateway.py), so its failure is the planned
+        outcome of plan B: an escalation to a person, and the reviewer still checks the state."""
         roles.append(run)
         if on_role:
             on_role(run)
         if deps.checkpoint and run.outcome != "service_error":
             deps.checkpoint.agent_done(run.role, run.output)  # may raise Crash at "after:<role>" (crash injection)
-        return run.outcome == "service_error"
+        return run.outcome == "service_error" and run.role != "mitigation"
 
     def stopped(run: RoleRun, findings: list[Finding], mitigation: MitigationResult | None = None) -> TeamRun:
         return TeamRun(roles, findings, mitigation, None, None, "service_error", f"{run.role}: {run.error}")

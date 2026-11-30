@@ -105,7 +105,7 @@ async def _delegate(ctx: RunContext[TeamState], role: str, agent: Agent, prompt:
         "tool_calls": run.tool_calls,
         "sim_time": team.deps.tools.sim.clock.timestamp(team.deps.tools.sim.state.tick),
     })
-    if run.outcome == "service_error":
+    if run.outcome == "service_error" and role != "mitigation":  # step 9.2: mitigation's failure is an escalation
         # The model service failed: nothing an agent did is to blame and nothing more can be learned. Stop the
         # orchestrator (the exception is caught by arun_orchestrator, which marks the run not judged).
         team.service_error = f"{role}: {run.error}"

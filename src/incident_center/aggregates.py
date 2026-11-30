@@ -56,6 +56,13 @@ def group_name(run: dict[str, Any]) -> str:
     The step is part of it: repetitions must be of the same code. Without it, a v4 and a v5 run of one case on mini
     counted as two attempts at the same thing (found on the dev runs of 4.5 + 5.6 while building this step).
     """
+    if fallback := (run.get("gateway") or {}).get("fallback_used"):
+        # Step 9.2: a run where a fallback model answered is not a run of the configured models: grouped apart.
+        return f"{_group_base(run)} [fallback: {', '.join(fallback)}]"
+    return _group_base(run)
+
+
+def _group_base(run: dict[str, Any]) -> str:
     if run.get("team_mode") and run["configuration"] not in ("pipeline", "orchestrator"):
         # Step 7.8: a named team configuration (configs/team.yaml). Its id stands for its models (five per run would
         # make an unreadable name); the mode is kept, as the same id could be run as a pipeline.
