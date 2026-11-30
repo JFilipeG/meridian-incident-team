@@ -58,7 +58,7 @@ One ticket per step of [docs/STRATEGY.md](../docs/STRATEGY.md), numbered in buil
 | 43 | 8.2 | [Resume from the systems' action history](43-step-8.2-resume.md) | Done |
 | 44 | 8.3 | [Re-check approvals and evidence on resume](44-step-8.3-recheck-approvals.md) | Done |
 | 45 | 8.4 | [Add OpenTelemetry traces and monitors](45-step-8.4-otel-monitors.md) | Done |
-| 46 | 8.5 | [Optional: call the settlement team's agent over A2A](46-step-8.5-a2a-settlement.md) | To do |
+| 46 | 8.5 | [Optional: call the settlement team's agent over A2A](46-step-8.5-a2a-settlement.md) | Skipped |
 | 47 | 8.6 | [Run UC-32 to UC-34 plus earlier cases and tag v8](47-step-8.6-v8-runs.md) | To do |
 | 48 | 9.1 | [Put a gateway in front of every model call](48-step-9.1-gateway.md) | To do |
 | 49 | 9.2 | [Fall back to another model when one fails](49-step-9.2-fallback.md) | To do |

@@ -2,7 +2,7 @@
 
 **Type:** Task
 **Project:** Meridian final project · Class 8: agents in production
-**Status:** To do (optional, P3: skip if time is short)
+**Status:** Skipped (optional, P3: skipped on the deadline day, 2026-11-30; no other step depends on it)
 **Depends on:** 45-step-8.4-otel-monitors.md
 **Class points:** Another team's agent; task lifecycle
 
