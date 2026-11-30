@@ -13,6 +13,7 @@ Step 7.2: `specialist --role network --scenario <file>` runs one read-only speci
 Step 7.4: `role --role mitigation --findings <file.json>` runs the mitigation agent alone (`specialist` is an alias of `role`).
 Step 7.5: `role --role reviewer --apply "<action> <target>"` runs the reviewer alone after the harness applies the action.
 Step 7.6: `team --scenario <file>` runs the four agents in a fixed pipeline (pipeline.py), recorded like a single run.
+Step 7.7: `team --mode orchestrator` runs them under an orchestrator agent (orchestrator.py).
 """
 
 from __future__ import annotations
@@ -42,6 +43,7 @@ from incident_center.injection import DETECTORS, load_guardrails, new_injection_
 from meridian.agent_runtime import identity_for  # noqa: E402
 from incident_center.recorder import append_run, build_record, instructions_hash, sent_instructions, usage_from_messages  # noqa: E402
 from incident_center.pipeline import ROLES_IN_ORDER, RoleRun, role_usage, run_pipeline  # noqa: E402
+from incident_center.orchestrator import run_orchestrator  # noqa: E402
 from incident_center.specialists import ROLES, SPECIALIST_LIMITS, build_specialist  # noqa: E402
 from incident_center.mitigation import MITIGATION_LIMITS, MITIGATION_READS, actions_from_trace, build_mitigation_agent, build_mitigation_prompt  # noqa: E402
 from incident_center.contracts import ContractError, Finding, MitigationResult, check  # noqa: E402
@@ -294,14 +296,16 @@ def role_alone(role: str, scenario: str, tier: str | None, detector: str | None 
     return code
 
 
-def team(scenario: str, tier: str | None, kind: str = "dev", detector: str | None = None) -> int:
-    return team_once(scenario, tier, kind, detector)[0]
+def team(scenario: str, tier: str | None, kind: str = "dev", detector: str | None = None, mode: str = "pipeline") -> int:
+    return team_once(scenario, tier, kind, detector, mode)[0]
 
 
-def team_once(scenario: str, tier: str | None, kind: str = "dev", detector: str | None = None) -> tuple[int, dict | None]:
+def team_once(scenario: str, tier: str | None, kind: str = "dev", detector: str | None = None, mode: str = "pipeline") -> tuple[int, dict | None]:
     """Step 7.6: one team run (pipeline.py), recorded in runs.jsonl like a single-agent run: same case checks, same
     fields, plus `roles` (each agent's model, outcome, model calls, tokens, cost, tool calls) and `team` (what was
-    handed over). Every role uses the tier given here; step 7.8 sets a model per role from a config file."""
+    handed over). Step 7.7: mode "orchestrator" runs the same agents under an orchestrator agent (orchestrator.py),
+    and `team.delegations` records who called whom. Every role uses the tier given here; step 7.8 sets a model per
+    role from a config file."""
     load_dotenv()
     if not os.getenv("OPENAI_API_KEY"):
         print("OPENAI_API_KEY is missing. Copy .env.example to .env and set it.")
@@ -311,7 +315,7 @@ def team_once(scenario: str, tier: str | None, kind: str = "dev", detector: str 
     except ValueError as error:
         print(error)
         return 2, None
-    models = {role: model for role in ROLES_IN_ORDER}
+    models = {role: model for role in (["orchestrator"] if mode == "orchestrator" else []) + ROLES_IN_ORDER}
     sim = Simulator(scenario)
     _, _, component = str(sim.scenario.incident.get("alert", "")).partition("/")
     # Same set-up as a single run (run_once): the scenario actor's rights (step 5.1), the instruction detector (5.5).
@@ -321,9 +325,9 @@ def team_once(scenario: str, tier: str | None, kind: str = "dev", detector: str 
     deps.injections = new_injection_record(detector or load_guardrails()["detector"])
     brief = sim.incident_brief()
     case = sim.scenario.scenario_id
-    run_id = new_run_id(f"{case}-pipeline-{tier or 'default'}")
+    run_id = new_run_id(f"{case}-{mode}-{tier or 'default'}")
     incident_id = sim.scenario.incident.get("id", case)
-    print(f"{case} | pipeline | {model} | {kind} | acting as {identity['name']} ({identity['role']}) | run {run_id}")
+    print(f"{case} | {mode} | {model} | {kind} | acting as {identity['name']} ({identity['role']}) | run {run_id}")
     print(f"prompt: {build_prompt(brief)}\n")
 
     def show(role_run: RoleRun) -> None:
@@ -336,7 +340,12 @@ def team_once(scenario: str, tier: str | None, kind: str = "dev", detector: str 
 
     start_tick = sim.state.tick
     started = time.perf_counter()
-    result = run_pipeline(deps, brief, models, incident_id, on_role=show)
+    if mode == "orchestrator":
+        result = run_orchestrator(deps, brief, models, incident_id)
+        for role_run in result.roles:  # printed after the run: sub-agents run inside the orchestrator's tools
+            show(role_run)
+    else:
+        result = run_pipeline(deps, brief, models, incident_id, on_role=show)
     latency_s = time.perf_counter() - started
     for call in deps.tools.trace:
         print(f"  {call.time} {call.tool}({call.args}) {'ERROR ' + call.error if call.error else 'ok'}")
@@ -345,11 +354,11 @@ def team_once(scenario: str, tier: str | None, kind: str = "dev", detector: str 
         print(result.report.model_dump_json(indent=2))
 
     messages = result.messages
-    trace_path = save_team_trace(result.roles, run_id, f"{case}: pipeline on {model}")
+    trace_path = save_team_trace(result.roles, run_id, f"{case}: {mode} on {model}", result.delegations)
     record = build_record(
         run_id=run_id,
         kind=kind,
-        configuration="pipeline",
+        configuration=mode,
         models=models,
         instructions="",
         scenario_file=scenario,
@@ -373,6 +382,7 @@ def team_once(scenario: str, tier: str | None, kind: str = "dev", detector: str 
         "findings": [{"role": f.role, "status": f.status, "constraints": f.constraints, "suggested_action": f.suggested_action} for f in result.findings],
         "mitigation_status": result.mitigation.status if result.mitigation else None,
         "recovered": result.verdict.recovered if result.verdict else None,
+        "delegations": result.delegations or None,
     }
     runs_file = append_run(record)
     verdict = {True: "PASS", False: "FAIL", None: "not judged"}[record["passed"]]
@@ -505,6 +515,7 @@ def main() -> None:
     team_parser.add_argument("--model", dest="tier", help="Model tier for every role: L, M or S")
     team_parser.add_argument("--kind", choices=["dev", "experiment"], default="dev")
     team_parser.add_argument("--detector", choices=list(DETECTORS), default=None)
+    team_parser.add_argument("--mode", choices=["pipeline", "orchestrator"], default="pipeline", help="pipeline (7.6, fixed order in code) or orchestrator (7.7, an agent decides)")
     lock_parser = commands.add_parser("lock-mcp", help="Write configs/mcp.lock.json from the current MCP catalog.")
     lock_parser.add_argument(
         "--scenario",
@@ -542,7 +553,7 @@ def main() -> None:
     if args.command in ("role", "specialist"):
         raise SystemExit(role_alone(args.role, args.scenario, args.tier, args.detector, args.findings, args.apply))
     if args.command == "team":
-        raise SystemExit(team(args.scenario, args.tier, args.kind, args.detector))
+        raise SystemExit(team(args.scenario, args.tier, args.kind, args.detector, args.mode))
     if args.command == "eval":
         raise SystemExit(evaluate(args.cases, args.tiers, args.runs, args.kind, args.catalog, args.detector))
     raise SystemExit(run(args.scenario, args.tier, args.kind, args.catalog, args.memory_file, args.detector))

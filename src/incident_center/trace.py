@@ -95,12 +95,17 @@ def save_trace(messages: list[ModelMessage], run_id: str, title: str) -> Path:
     return path
 
 
-def save_team_trace(roles: list[Any], run_id: str, title: str) -> Path:
+def save_team_trace(roles: list[Any], run_id: str, title: str, delegations: list[dict[str, Any]] | None = None) -> Path:
     """Step 7.6: a team run's trace. The readable file has one section per agent, in the order they ran, so it is
     clear whose step is whose (one agent's "Step 1" is not another's). The .json keeps every message, in run order.
     `roles` are pipeline.RoleRun (role, model, outcome, messages)."""
     TRACES_DIR.mkdir(parents=True, exist_ok=True)
     sections = [f"# {title}", ""]
+    if delegations:
+        # Step 7.7: who called whom, first, so the order of the agents' sections below can be read against it.
+        sections += ["## Who called whom", ""]
+        sections += [f"{i}. {d['caller']} -> {d['callee']} (call {d['call']}, {d['sim_time']}): {d['outcome']}, {d['tool_calls']} tool calls. {d['note']}".rstrip() for i, d in enumerate(delegations, 1)]
+        sections.append("")
     for role in roles:
         sections.append(render_trace(role.messages, f"{role.role} ({role.model}): {role.outcome}").replace("# ", "## ", 1).replace("\n## Step", "\n### Step"))
     (TRACES_DIR / f"{run_id}.md").write_text("\n".join(sections), encoding="utf-8")

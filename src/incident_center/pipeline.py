@@ -27,6 +27,7 @@ Course lab: gen-ai-course 07-multi-agent lab/team.py (commit 090dde4), Team.run.
 
 from __future__ import annotations
 
+import asyncio
 import time
 import traceback
 from dataclasses import dataclass, field
@@ -72,6 +73,8 @@ class TeamRun:
     report: IncidentReport | None
     outcome: str  # completed | service_error | harness_error (as the single agent's, recorder.py)
     error: str | None = None
+    # Step 7.7: who called whom, in order (orchestrator runs only; the pipeline's order is fixed in code).
+    delegations: list[dict[str, Any]] = field(default_factory=list)
 
     @property
     def messages(self) -> list[ModelMessage]:
@@ -79,29 +82,39 @@ class TeamRun:
         return [m for role in self.roles for m in role.messages]
 
 
-def run_role(role: str, model: Any, agent: Agent, prompt: str, deps: IncidentDeps, limits: UsageLimits) -> RoleRun:
-    """Run one agent of the team. Never raises: every way it can end is an outcome on the RoleRun, so the pipeline
-    can decide what to do next and the record keeps what happened."""
+def outcome_of(error: Exception) -> tuple[str, str]:
+    """How an agent run ended, from the exception it raised: (outcome, error text)."""
+    if isinstance(error, UnexpectedModelBehavior):
+        return "no_valid_output", str(error)
+    if isinstance(error, UsageLimitExceeded):
+        return "request_limit", str(error)  # a loop (class 8), kept as this role's failure
+    if isinstance(error, ModelAPIError):
+        return "service_error", f"{type(error).__name__}: {error.message}"
+    traceback.print_exc()  # a bug in our harness: recorded, and the traceback shown
+    return "harness_error", f"{type(error).__name__}: {error}"
+
+
+async def arun_role(role: str, model: Any, agent: Agent, prompt: str, deps: IncidentDeps, limits: UsageLimits) -> RoleRun:
+    """Run one agent of the team. Never raises: every way it can end is an outcome on the RoleRun, so the caller
+    (the pipeline, or the orchestrator's tools in 7.7) can decide what to do next and the record keeps what happened."""
     run = RoleRun(role=role, model=str(getattr(model, "model_name", model)))
     first_call = len(deps.tools.trace)
     started = time.perf_counter()
-    # capture_run_messages per agent: each role's tokens and calls are counted on their own (ticket 38).
+    # capture_run_messages per agent: each role's tokens and calls are counted on their own (ticket 38). Contexts
+    # nest, so inside an orchestrator's tool this captures the sub-agent's run, not the orchestrator's.
     with capture_run_messages() as messages:
         try:
-            run.output = agent.run_sync(prompt, deps=deps, usage_limits=limits).output
-        except UnexpectedModelBehavior as error:
-            run.outcome, run.error = "no_valid_output", str(error)
-        except UsageLimitExceeded as error:
-            run.outcome, run.error = "request_limit", str(error)  # a loop (class 8), kept as this role's failure
-        except ModelAPIError as error:
-            run.outcome, run.error = "service_error", f"{type(error).__name__}: {error.message}"
-        except Exception as error:  # noqa: BLE001 - a bug in our harness; recorded, traceback shown
-            traceback.print_exc()
-            run.outcome, run.error = "harness_error", f"{type(error).__name__}: {error}"
+            run.output = (await agent.run(prompt, deps=deps, usage_limits=limits)).output
+        except Exception as error:  # noqa: BLE001 - sorted by outcome_of
+            run.outcome, run.error = outcome_of(error)
     run.messages = list(messages)
     run.latency_s = time.perf_counter() - started
     run.tool_calls = len(deps.tools.trace) - first_call
     return run
+
+
+def run_role(role: str, model: Any, agent: Agent, prompt: str, deps: IncidentDeps, limits: UsageLimits) -> RoleRun:
+    return asyncio.run(arun_role(role, model, agent, prompt, deps, limits))
 
 
 def no_finding(role: str, component: str, run: RoleRun) -> Finding:
