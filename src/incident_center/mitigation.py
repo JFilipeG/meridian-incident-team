@@ -105,16 +105,21 @@ def build_mitigation_prompt(brief: dict[str, Any], findings: list[Finding]) -> s
     return f"{build_prompt(brief)}\n\nFindings from the specialists:\n{handed}"
 
 
-def finish(ctx: RunContext[IncidentDeps], status: MitigationStatus, summary: str, escalations: list[str] | None = None) -> MitigationResult:
+def finish(ctx: RunContext[IncidentDeps], status: MitigationStatus, summary: str, escalations: list[str]) -> MitigationResult:
     """Report what you did. status: acted (an action completed), no_action (none was justified), refused (an action
-    you tried was refused) or escalated (a person must act: say what in escalations). summary: what and why, in one or
-    two sentences. The actions you ran are added from the systems' record."""
+    you tried was refused) or escalated (a person must act). summary: what and why, in one or two sentences.
+    escalations: what a person must do, one item each (empty list if nothing). The actions you ran are added from the
+    systems' record."""
+    # escalations has no default: gpt-4o-mini wrote the escalation into the summary and left the optional field out,
+    # three times in a row (UC-30, results/steps/7.4.md). A required field is in the schema the model fills.
     actions = actions_from_trace(ctx.deps.tools.trace)
     try:
-        return MitigationResult(status=status, summary=summary, escalations=escalations or [], actions=actions)
+        return MitigationResult(status=status, summary=summary, escalations=escalations, actions=actions)
     except ValidationError as error:
+        # The broken rule first: an earlier message led with "status does not match the actions" for a missing
+        # escalation, and the model kept changing the wrong thing.
         ran = [f"{a.action} {a.target}: {a.outcome}" for a in actions] or ["none"]
-        raise ModelRetry(f"Your status does not match the actions that ran ({'; '.join(ran)}): {error.errors()[0]['msg']}") from error
+        raise ModelRetry(f"{error.errors()[0]['msg']}. Actions that ran (from the systems' record): {'; '.join(ran)}.") from error
 
 
 def build_mitigation_agent(model: Any) -> Agent[IncidentDeps, MitigationResult]:
