@@ -32,7 +32,7 @@ from typing import Any
 
 import yaml
 from genai_prices import Usage, calc_price
-from pydantic_ai.exceptions import ModelAPIError, ModelHTTPError
+from pydantic_ai.exceptions import ModelAPIError, ModelHTTPError, ModelQuotaExceededError
 from pydantic_ai.messages import ModelResponse
 from pydantic_ai.models import Model, infer_model
 from pydantic_ai.models.fallback import FallbackModel
@@ -113,7 +113,9 @@ def _bare(name: str) -> str:
 
 
 def _is_rate_limit(error: BaseException) -> bool:
-    return isinstance(error, ModelHTTPError) and error.status_code == 429
+    # Fixed after F.1: an exhausted account ("no credits remaining") also answers 429, as ModelQuotaExceededError.
+    # Waiting does not bring credits back, so it is not a rate limit: it fails at once (a service error).
+    return isinstance(error, ModelHTTPError) and error.status_code == 429 and not isinstance(error, ModelQuotaExceededError)
 
 
 class SimulatedFailure(WrapperModel):

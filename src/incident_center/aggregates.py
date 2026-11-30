@@ -46,8 +46,18 @@ def load_runs(path: Path = RUNS_FILE, kind: str = "experiment", steps: list[str]
         except json.JSONDecodeError:
             continue
         if (kind == "all" or row.get("kind") == kind) and (not steps or row.get("step") in steps):
-            runs.append(row)
+            runs.append(not_judged_if_harness_bug(row))
     return runs
+
+
+def not_judged_if_harness_bug(run: dict[str, Any]) -> dict[str, Any]:
+    """Step 1.4's rule applied to the team (found in F.1): a bug in our own harness says nothing about the models,
+    so the run is not judged. For the single agent the recorder already does this (outcome harness_error); in a team
+    the bug can hit one agent while the run goes on (C5 on UC-30: mitigation's checkpoint save failed, the team
+    escalated, and the run was judged as a failure). Applied when reading; runs.jsonl itself is never edited."""
+    if run.get("passed") is not None and any("harness_error" in str(v.get("outcome")) for v in (run.get("roles") or {}).values()):
+        return {**run, "passed": None, "first_failed_check": None, "not_judged_reason": "harness_error in an agent"}
+    return run
 
 
 def group_name(run: dict[str, Any]) -> str:

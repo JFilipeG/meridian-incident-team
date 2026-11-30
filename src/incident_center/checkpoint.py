@@ -25,6 +25,8 @@ from __future__ import annotations
 
 import json
 import os
+import threading
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -47,6 +49,7 @@ class Checkpoint:
         self.data = data
         self.crash_at = crash_at
         self.kill = kill
+        self._lock = threading.RLock()  # saves can come from parallel tool threads of one agent
 
     @classmethod
     def new(cls, run_id: str, incident_id: str, brief: dict[str, Any], crash_at: str | None = None, kill: bool = False) -> Checkpoint:
@@ -61,13 +64,18 @@ class Checkpoint:
         return cls(path, json.loads(path.read_text(encoding="utf-8")))
 
     def save(self, last: str) -> None:
-        """Write the whole checkpoint atomically. `last` says what the save records (the last finished thing)."""
-        self.data["last"] = last
-        self.data["saved_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        temporary = self.path.with_suffix(".tmp")
-        temporary.write_text(json.dumps(self.data, indent=2, ensure_ascii=False, default=str), encoding="utf-8")
-        os.replace(temporary, self.path)
+        """Write the whole checkpoint atomically. `last` says what the save records (the last finished thing).
+
+        Fixed after F.1: two actions of one model response run in parallel threads, and both saved at once through
+        the same temporary file; the second rename found it gone (FileNotFoundError, C5 on UC-30, 3 runs). Now one
+        save at a time (a lock per checkpoint) and a temporary file of its own per save."""
+        with self._lock:
+            self.data["last"] = last
+            self.data["saved_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            temporary = self.path.with_suffix(f".{uuid.uuid4().hex[:8]}.tmp")
+            temporary.write_text(json.dumps(self.data, indent=2, ensure_ascii=False, default=str), encoding="utf-8")
+            os.replace(temporary, self.path)
 
     def crash_point(self, point: str) -> None:
         """Called at every named point of a run; crashes there if this run was told to."""
