@@ -40,6 +40,7 @@ from pydantic_ai.usage import UsageLimits
 
 from incident_center.agent import IncidentDeps, IncidentReport, build_prompt
 from incident_center.checkpoint import Crash
+from incident_center.gateway import BudgetExceeded
 from incident_center.contracts import Finding, MitigationResult, Verdict
 from incident_center.recorder import redact, usage_from_messages
 from incident_center.mitigation import MITIGATION_LIMITS, actions_from_trace, build_mitigation_agent, build_mitigation_prompt
@@ -87,6 +88,8 @@ def outcome_of(error: Exception) -> tuple[str, str]:
     """How an agent run ended, from the exception it raised: (outcome, error text)."""
     if isinstance(error, UnexpectedModelBehavior):
         return "no_valid_output", str(error)
+    if isinstance(error, BudgetExceeded):
+        return "budget_exceeded", str(error)  # step 9.3: the gateway refused the call; the team stops
     if isinstance(error, UsageLimitExceeded):
         return "request_limit", str(error)  # a loop (class 8), kept as this role's failure
     if isinstance(error, ModelAPIError):
@@ -187,9 +190,17 @@ def run_pipeline(deps: IncidentDeps, brief: dict[str, Any], models: dict[str, An
             on_role(run)
         if deps.checkpoint and run.outcome != "service_error":
             deps.checkpoint.agent_done(run.role, run.output)  # may raise Crash at "after:<role>" (crash injection)
+        if run.outcome == "budget_exceeded":
+            return True  # step 9.3: no more model calls for this incident
         return run.outcome == "service_error" and run.role != "mitigation"
 
     def stopped(run: RoleRun, findings: list[Finding], mitigation: MitigationResult | None = None) -> TeamRun:
+        if run.outcome == "budget_exceeded":
+            # Step 9.3: the team stops and escalates. The report is built from what was handed over, never "resolved"
+            # (no verdict), with the budget as the first escalation, so a person knows why the team stopped.
+            report = team_report(incident_id, component, findings, mitigation, None)
+            report = report.model_copy(update={"escalations": [f"Stopped by the incident's model budget ({run.error}): a person must take over.", *report.escalations]})
+            return TeamRun(roles, findings, mitigation, None, report, "budget_exceeded", run.error)
         return TeamRun(roles, findings, mitigation, None, None, "service_error", f"{run.role}: {run.error}")
 
     # 1. The specialists, one after the other. They could run at the same time (they only read), but they share one

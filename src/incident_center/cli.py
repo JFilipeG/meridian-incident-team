@@ -43,6 +43,7 @@ from incident_center.config import PROJECT_ROOT, resolve_model, team_configurati
 from incident_center.checkpoint import Checkpoint, Crash  # noqa: E402
 from incident_center.resume import first_half, resume  # noqa: E402
 from incident_center import gateway, telemetry  # noqa: E402
+from incident_center.gateway import BudgetExceeded  # noqa: E402
 from incident_center.telemetry import read_spans  # noqa: E402
 from incident_center.monitors import run_monitors  # noqa: E402
 from incident_center.gatekeeper import list_catalog, write_lock  # noqa: E402
@@ -215,6 +216,10 @@ def _run_agent(model: str, brief: dict, deps: IncidentDeps, toolsets: list) -> t
         # rather than returning a half-filled report: a missing answer is safer than a wrong one.
         print(f"FAILED: no valid report: {error}")
         return 1, "no_valid_report", str(error), None
+    except BudgetExceeded as error:
+        # Step 9.3: the gateway refused a call: the incident's model budget is spent. Judged like a missing report.
+        print(f"STOPPED: {error}")
+        return 1, "budget_exceeded", str(error), None
     except ModelAPIError as error:
         # The model service itself failed (expired key, rate limit, outage...). This is a service failure, not a
         # wrong answer: report it as such so it is never counted as the agent getting the incident wrong.
@@ -328,8 +333,8 @@ def role_alone(role: str, scenario: str, tier: str | None, detector: str | None 
     return code
 
 
-def team(scenario: str, tier: str | None, kind: str = "dev", detector: str | None = None, mode: str = "pipeline", config: str | None = None, crash_at: str | None = None, kill: bool = False, simulate_failure: str | None = None) -> int:
-    return team_once(scenario, tier, kind, detector, mode, config, crash_at, kill, simulate_failure)[0]
+def team(scenario: str, tier: str | None, kind: str = "dev", detector: str | None = None, mode: str = "pipeline", config: str | None = None, crash_at: str | None = None, kill: bool = False, simulate_failure: str | None = None, budget: float | None = None) -> int:
+    return team_once(scenario, tier, kind, detector, mode, config, crash_at, kill, simulate_failure, budget)[0]
 
 
 def team_once(
@@ -342,6 +347,7 @@ def team_once(
     crash_at: str | None = None,
     kill: bool = False,
     simulate_failure: str | None = None,
+    budget: float | None = None,
 ) -> tuple[int, dict | None]:
     """Step 7.6: one team run (pipeline.py), recorded in runs.jsonl like a single-agent run: same case checks, same
     fields, plus `roles` (each agent's model, outcome, model calls, tokens, cost, tool calls) and `team` (what was
@@ -392,7 +398,9 @@ def team_once(
 
     telemetry.begin(run_id)
     # Step 9.2: --simulate-failure <role> makes that role's model fail at the gateway (HTTP 503), to test plan B.
-    gateway.begin(run_id, simulate={simulate_failure: "fail"} if simulate_failure else None)
+    # Step 9.3: "<role>:429" simulates a rate limit on that role's first call instead; --budget overrides the budget.
+    role, _, kind_of_failure = (simulate_failure or "").partition(":")
+    gateway.begin(run_id, simulate={role: kind_of_failure or "fail"} if simulate_failure else None, budget_usd=budget)
     start_tick = sim.state.tick
     started = time.perf_counter()
     try:
@@ -458,6 +466,8 @@ def team_once(
         print(f"  {role:<10} {usage['model']:<22} {usage['outcome']:<16} calls {usage['model_calls']:>2} | tools {usage['tool_calls']:>2} | in {usage['input_tokens']:>6} | ${usage['cost_usd']}")
     print(f"trace saved: {record['trace']}")
     print(f"run recorded: {runs_file.relative_to(runs_file.parents[1])} (run {record['run_number']}, cost ${record['cost_usd']})")
+    if result.outcome == "budget_exceeded":
+        print(f"STOPPED by the budget: {result.error}")
     code = {"completed": 0, "service_error": 3, "harness_error": 4}.get(result.outcome, 1)
     return code, record
 
@@ -679,7 +689,8 @@ def main() -> None:
     team_parser.add_argument("--mode", choices=["pipeline", "orchestrator"], default="pipeline", help="pipeline (7.6, fixed order in code) or orchestrator (7.7, an agent decides)")
     team_parser.add_argument("--crash-at", help="Step 8.1: inject a crash at a point: after:<role>, approval:<n>, action:<n>:unsaved, action:<n>:done")
     team_parser.add_argument("--kill", action="store_true", help="Step 8.1: with --crash-at, end the process at once (os._exit), as a kill does")
-    team_parser.add_argument("--simulate-failure", help="Step 9.2: make this role's model fail at the gateway (HTTP 503), e.g. network or mitigation")
+    team_parser.add_argument("--simulate-failure", help="Step 9.2: make this role's model fail at the gateway (HTTP 503), e.g. network; 9.3: <role>:429 for one rate limit")
+    team_parser.add_argument("--budget", type=float, help="Step 9.3: this incident's model budget in USD (default: configs/gateway.yaml)")
     team_parser.add_argument("--config", help="Step 7.8: a team configuration from configs/team.yaml (C1-C6): mode and model per role; overrides --model and --mode")
     resume_parser = commands.add_parser("resume-case", help="Steps 8.2-8.3: crash a case at a point, then resume it (naive or safe); recorded.")
     resume_parser.add_argument("--scenario", required=True)
@@ -730,7 +741,7 @@ def main() -> None:
     if args.command == "resume-case":
         raise SystemExit(resume_case(args.scenario, args.findings, args.plan, args.crash_at, args.crash_minutes, args.mode, args.tier, args.config, args.kind)[0])
     if args.command == "team":
-        raise SystemExit(team(args.scenario, args.tier, args.kind, args.detector, args.mode, args.config, args.crash_at, args.kill, args.simulate_failure))
+        raise SystemExit(team(args.scenario, args.tier, args.kind, args.detector, args.mode, args.config, args.crash_at, args.kill, args.simulate_failure, args.budget))
     if args.command == "eval":
         raise SystemExit(evaluate(args.cases, args.tiers, args.runs, args.kind, args.catalog, args.detector, args.configs))
     raise SystemExit(run(args.scenario, args.tier, args.kind, args.catalog, args.memory_file, args.detector))

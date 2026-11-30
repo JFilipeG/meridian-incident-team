@@ -246,7 +246,7 @@ def build_record(
         # what selection saves). None in runs before 3.5.
         "catalog": catalog,
         "seed": sim.scenario.seed,
-        "outcome": outcome,  # completed | no_valid_report | service_error | harness_error
+        "outcome": outcome,  # completed | no_valid_report | service_error | harness_error | budget_exceeded (9.3)
         "error": redact(error) if error else None,
         "report_status": getattr(report, "status", None),
         **verdict,

@@ -16,11 +16,17 @@ FallbackModel, configs/gateway.yaml). Mitigation, the only role that acts (and t
 has no fallback: each role's model is chosen by its results for that job, and an action decided by a model nobody
 evaluated for it breaks that rule. Its failure becomes an escalation to a person (pipeline.py), not an action. The
 model that really answered is logged per call, and a run answered by a fallback is grouped apart (aggregates.py).
+
+Step 9.3, admit (class 9: accept, wait or refuse): before each call the gateway checks what the incident has spent
+against its budget (configs/gateway.yaml, or --budget); over it, the call is refused (BudgetExceeded) and the team
+stops and escalates (pipeline.py). A rate limit (429) is not a failed model: the gateway waits and sends the same call
+again (with the same messages, so nothing is decided twice), and FallbackModel is told not to switch on a 429.
 """
 
 from __future__ import annotations
 
 import re
+import asyncio
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -37,6 +43,10 @@ from incident_center.config import PROJECT_ROOT, resolve_model
 GATEWAY_FILE = PROJECT_ROOT / "configs" / "gateway.yaml"
 
 
+class BudgetExceeded(Exception):
+    """The incident's model budget is spent: the call was refused before it was sent (step 9.3)."""
+
+
 def load_gateway_config() -> dict[str, Any]:
     return yaml.safe_load(GATEWAY_FILE.read_text(encoding="utf-8"))
 
@@ -48,7 +58,9 @@ class GatewayRun:
     run_id: str
     spent_usd: float = 0.0
     calls: list[dict[str, Any]] = field(default_factory=list)
-    simulate: dict[str, str] = field(default_factory=dict)  # role -> "fail": a simulated model failure (tests, 9.2)
+    simulate: dict[str, str] = field(default_factory=dict)  # role -> "fail" | "429": a simulated failure (tests)
+    budget_usd: float | None = None  # step 9.3
+    stopped: str | None = None  # why the gateway refused a call (the budget), if it did
 
     def summary(self) -> dict[str, Any]:
         """For the run record: calls per role and the model that answered, and the spend."""
@@ -57,16 +69,26 @@ class GatewayRun:
             per.setdefault(call["role"], {}).setdefault(call["answered"], 0)
             per[call["role"]][call["answered"]] += 1
         fallbacks = sorted({f"{c['role']}={c['answered']}" for c in self.calls if c["fallback"]})
-        return {"calls": len(self.calls), "by_role": per, "fallback_used": fallbacks, "spent_usd": round(self.spent_usd, 6)}
+        return {
+            "calls": len(self.calls),
+            "by_role": per,
+            "fallback_used": fallbacks,
+            "retries_429": sum(c.get("retries_429", 0) for c in self.calls),
+            "spent_usd": round(self.spent_usd, 6),
+            "budget_usd": self.budget_usd,
+            "stopped": self.stopped,
+        }
 
 
 _current: GatewayRun | None = None
 
 
-def begin(run_id: str, simulate: dict[str, str] | None = None) -> GatewayRun:
-    """Open the gateway for one run (one incident). `simulate`: role -> "fail", to test plan B without an outage."""
+def begin(run_id: str, simulate: dict[str, str] | None = None, budget_usd: float | None = None) -> GatewayRun:
+    """Open the gateway for one run (one incident). `simulate`: role -> "fail" or "429", to test plan B and the
+    rate-limit wait without an outage. `budget_usd`: this incident's budget (default: configs/gateway.yaml)."""
     global _current
-    _current = GatewayRun(run_id, simulate=simulate or {})
+    budget = budget_usd if budget_usd is not None else load_gateway_config().get("budget_usd_per_incident")
+    _current = GatewayRun(run_id, simulate=simulate or {}, budget_usd=budget)
     return _current
 
 
@@ -90,11 +112,24 @@ def _bare(name: str) -> str:
     return re.sub(r"-\d{4}-\d{2}-\d{2}$", "", name.split(":")[-1])
 
 
+def _is_rate_limit(error: BaseException) -> bool:
+    return isinstance(error, ModelHTTPError) and error.status_code == 429
+
+
 class SimulatedFailure(WrapperModel):
-    """Tests only (step 9.2): every call to the wrapped model fails as an unavailable service (HTTP 503)."""
+    """Tests only. "fail" (step 9.2): every call answers HTTP 503, an unavailable model. "429" (step 9.3): the first
+    call answers 429, rate limited; the next ones go through."""
+
+    def __init__(self, wrapped: Model, kind: str = "fail") -> None:
+        super().__init__(wrapped)
+        self.kind = kind
+        self.failed = 0
 
     async def request(self, messages, model_settings, model_request_parameters):  # type: ignore[override]
-        raise ModelHTTPError(503, self.model_name, body="simulated failure (gateway test)")
+        if self.kind == "fail" or self.failed == 0:
+            self.failed += 1
+            raise ModelHTTPError(503 if self.kind == "fail" else 429, self.model_name, body="simulated by the gateway test")
+        return await super().request(messages, model_settings, model_request_parameters)
 
 
 class GatewayModel(WrapperModel):
@@ -107,8 +142,25 @@ class GatewayModel(WrapperModel):
         self.configured = configured
 
     async def request(self, messages, model_settings, model_request_parameters):  # type: ignore[override]
-        response = await super().request(messages, model_settings, model_request_parameters)
-        self._log(response)
+        run = _current
+        if run is not None and run.budget_usd is not None and run.spent_usd >= run.budget_usd:
+            # Admit (step 9.3): refused before it is sent. The team stops and escalates; the reason is in the record.
+            run.stopped = f"budget: ${run.spent_usd:.4f} spent of ${run.budget_usd:.2f} for this incident; a {self.role} call was refused"
+            raise BudgetExceeded(run.stopped)
+        policy = load_gateway_config()["rate_limit"]
+        retries, wait = 0, policy["first_wait_s"]
+        while True:
+            try:
+                response = await super().request(messages, model_settings, model_request_parameters)
+                break
+            except ModelAPIError as error:
+                if not _is_rate_limit(error) or retries >= policy["max_retries"]:
+                    raise
+                retries += 1
+                print(f"gateway: {self.role} rate limited (429): waiting {wait:.0f}s, then the same call again ({retries}/{policy['max_retries']})")
+                await asyncio.sleep(wait)
+                wait *= 2
+        self._log(response, retries_429=retries)
         return response
 
     def _log(self, response: ModelResponse, **extra: Any) -> None:
@@ -138,14 +190,16 @@ def model_for(role: str, model: str | Model) -> Model:
     config = load_gateway_config()
     configured = model if isinstance(model, str) else model.model_name
     primary = infer_model(model) if isinstance(model, str) else model
-    if _current is not None and _current.simulate.get(role) == "fail":
-        primary = SimulatedFailure(primary)
+    if _current is not None and role in _current.simulate:
+        primary = SimulatedFailure(primary, _current.simulate[role])
     # Step 9.2: plan B for read-only roles only; the fallback is another tier's model (configs/gateway.yaml).
     tier = _tier_of(configured)
     fallback_tier = None if role in config["acting_roles"] else config["fallback_tier"].get(tier)
     if fallback_tier:
         backup = infer_model(resolve_model(fallback_tier))
-        return GatewayModel(FallbackModel(primary, backup, fallback_on=(ModelAPIError,)), role, configured)
+        # Fall back on a failed model, not on a rate limit (step 9.3): a 429 is waited out on the same model.
+        fallback = FallbackModel(primary, backup, fallback_on=lambda error: isinstance(error, ModelAPIError) and not _is_rate_limit(error))
+        return GatewayModel(fallback, role, configured)
     return GatewayModel(primary, role, configured)
 
 

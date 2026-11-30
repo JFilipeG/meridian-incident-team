@@ -105,6 +105,8 @@ async def _delegate(ctx: RunContext[TeamState], role: str, agent: Agent, prompt:
         "tool_calls": run.tool_calls,
         "sim_time": team.deps.tools.sim.clock.timestamp(team.deps.tools.sim.state.tick),
     })
+    if run.outcome == "budget_exceeded":
+        raise _BudgetStop(run.error)  # step 9.3: no more model calls for this incident, the orchestrator's included
     if run.outcome == "service_error" and role != "mitigation":  # step 9.2: mitigation's failure is an escalation
         # The model service failed: nothing an agent did is to blame and nothing more can be learned. Stop the
         # orchestrator (the exception is caught by arun_orchestrator, which marks the run not judged).
@@ -114,6 +116,10 @@ async def _delegate(ctx: RunContext[TeamState], role: str, agent: Agent, prompt:
 
 
 class _ServiceStop(Exception):
+    pass
+
+
+class _BudgetStop(Exception):
     pass
 
 
@@ -198,16 +204,22 @@ async def arun_orchestrator(deps: IncidentDeps, brief: dict[str, Any], models: d
             report = (await build_orchestrator(model).run(build_prompt(brief), deps=team, usage_limits=ORCHESTRATOR_LIMITS)).output
         except _ServiceStop as stop:
             outcome, error = "service_error", str(stop)
+        except _BudgetStop as stop:
+            outcome, error = "budget_exceeded", str(stop)
         except Exception as failure:  # noqa: BLE001 - the orchestrator's own failure: the work done so far still counts
             own.outcome, own.error = outcome_of(failure)
-            if own.outcome == "service_error":
-                outcome, error = "service_error", f"orchestrator: {own.error}"
+            if own.outcome in ("service_error", "budget_exceeded"):
+                outcome, error = own.outcome, f"orchestrator: {own.error}"
     own.messages = list(messages)
     own.latency_s = time.perf_counter() - started
     if outcome == "completed" and report is None:
         # The orchestrator failed (no valid finish, a loop): the team's report is still built from what its agents
         # handed over, as the pipeline does. "Resolved" still needs a verdict.
         report = team_report(incident_id, team.component, list(team.findings.values()), team.mitigation, team.verdict if team.reviewed_after_mitigation else None)
+    if outcome == "budget_exceeded":
+        # Step 9.3: stopped by the budget: a report from what was handed over, never "resolved", budget first.
+        report = team_report(incident_id, team.component, list(team.findings.values()), team.mitigation, None)
+        report = report.model_copy(update={"escalations": [f"Stopped by the incident's model budget ({error}): a person must take over.", *report.escalations]})
     return TeamRun(
         roles=[own, *team.roles],
         findings=list(team.findings.values()),
