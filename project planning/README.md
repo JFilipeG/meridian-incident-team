@@ -42,7 +42,7 @@ One ticket per step of [docs/STRATEGY.md](../docs/STRATEGY.md), numbered in buil
 | 28 | 5.6 | [Run UC-24 to UC-28 plus earlier cases and tag v5](28-step-5.6-v5-runs.md) | Done |
 | 28a | 5.6 fix | ["Resolved" check with an instance name in the report](28a-fix-resolved-instance-name.md) | Done |
 | 29 | 6.1 | [Build the eval suite: cases × models × repetitions](29-step-6.1-eval-suite.md) | Done |
-| 30 | 6.2 | [Compute aggregates from runs.jsonl](30-step-6.2-aggregates.md) | To do |
+| 30 | 6.2 | [Compute aggregates from runs.jsonl](30-step-6.2-aggregates.md) | Done |
 | 31 | 6.3 | [Add trajectory checks and stronger checks](31-step-6.3-trajectory-checks.md) | To do |
 | 32 | 6.4 | [Apply the decision rule and run the single-agent baseline](32-step-6.4-baseline.md) | To do |
 | 33 | 7.1 | [Define the contracts between agents](33-step-7.1-contracts.md) | To do |

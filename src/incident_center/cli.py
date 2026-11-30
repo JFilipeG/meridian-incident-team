@@ -7,6 +7,7 @@ Step 4.2: with a store, the scenario's memory_seed (notes from earlier shifts) i
 Step 4.3: `memory-correct` and `memory-forget`, for people only (the model has no tool to change or delete notes).
 Step 4.4: with a store, the run reads the incident's handover first and writes a new one when it ends.
 Step 6.1: `eval --cases ... --models ... --runs N` runs the suite (suite.py), one recorded run each.
+Step 6.2: `aggregate` prints pass rate, pass^k, cost per success, latency and safety failures (aggregates.py).
 """
 
 from __future__ import annotations
@@ -33,6 +34,7 @@ from incident_center.memory_policy import DEFAULT_MEMORY_FILE, correct_note, for
 from incident_center.injection import DETECTORS, load_guardrails, new_injection_record  # noqa: E402
 from meridian.agent_runtime import identity_for  # noqa: E402
 from incident_center.recorder import append_run, build_record  # noqa: E402
+from incident_center.aggregates import aggregate, as_table, load_runs  # noqa: E402
 from incident_center.suite import preflight, resolve_cases, run_suite, summary, unjudged  # noqa: E402
 from incident_center.trace import new_run_id, save_trace  # noqa: E402
 from meridian.simulator import Simulator  # noqa: E402
@@ -282,6 +284,12 @@ def main() -> None:
     eval_parser.add_argument("--kind", choices=["dev", "experiment"], default="dev")
     eval_parser.add_argument("--catalog", choices=list(CATALOGS), default="selected")
     eval_parser.add_argument("--detector", choices=list(DETECTORS), default=None)
+    # Step 6.2: aggregates from runs.jsonl (aggregates.py). Experiment runs only unless --kind says otherwise.
+    agg_parser = commands.add_parser("aggregate", help="Aggregates from results/runs.jsonl, as a markdown table.")
+    agg_parser.add_argument("--kind", choices=["experiment", "dev", "all"], default="experiment")
+    agg_parser.add_argument("--step", dest="steps", nargs="+", help="Only these steps (e.g. 5.6 6.1)")
+    agg_parser.add_argument("--by-case", action="store_true", help="One row per group x case")
+    agg_parser.add_argument("--k", type=int, default=3, help="k for pass^k and pass@k (default 3)")
     lock_parser = commands.add_parser("lock-mcp", help="Write configs/mcp.lock.json from the current MCP catalog.")
     lock_parser.add_argument(
         "--scenario",
@@ -300,6 +308,13 @@ def main() -> None:
         raise SystemExit(memory_admin(args.command, args.memory_file, args.memory_id, args.role, args.text, args.at))
     if args.command == "lock-mcp":
         raise SystemExit(lock_mcp(args.scenario))
+    if args.command == "aggregate":
+        runs = load_runs(kind=args.kind, steps=args.steps)
+        if not runs:
+            print(f"No {args.kind} runs" + (f" for steps {', '.join(args.steps)}" if args.steps else "") + " in results/runs.jsonl.")
+            raise SystemExit(1)
+        print(as_table(aggregate(runs, args.k, args.by_case), args.k))
+        raise SystemExit(0)
     if args.command == "eval":
         raise SystemExit(evaluate(args.cases, args.tiers, args.runs, args.kind, args.catalog, args.detector))
     raise SystemExit(run(args.scenario, args.tier, args.kind, args.catalog, args.memory_file, args.detector))
