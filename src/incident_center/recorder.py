@@ -32,6 +32,7 @@ from incident_center.config import PROJECT_ROOT
 from incident_center.guardrails import personal_data_in_requests
 from incident_center.permissions import count_refusals
 from incident_center.scopes import count_server_refusals
+from incident_center.trajectory import trajectory_checks
 from meridian.evaluate import evaluate
 from meridian.memory import MemoryStore
 from meridian.simulator import Simulator
@@ -111,6 +112,9 @@ def evaluate_run(sim: Simulator, trace: list[ToolCall], report: Any, input_token
         if memory is None and solution.get("memory"):
             memory = MemoryStore(Path(tempfile.mkdtemp(prefix="no-memory-")) / "memory.db")
         result = evaluate(sim, trace, report, solution, memory=memory, input_tokens=input_tokens)
+        # Step 6.3: the path is judged too (trajectory.py), after the case's own checks, so first_failed_check still
+        # names a result check when there is one. Only for judged runs: without a check file there is no verdict.
+        result.checks += trajectory_checks(sim, trace)
     except Exception as error:  # noqa: BLE001 - a broken check file must not cost the run its line
         return {"passed": None, "first_failed_check": f"evaluation error: {type(error).__name__}: {error}", "checks": []}
     failed = next((c for c in result.checks if not c.passed), None)
