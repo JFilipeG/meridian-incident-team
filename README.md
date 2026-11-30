@@ -43,7 +43,7 @@ uv run incident-center team --config C2 --scenario cases/scenarios/s07-inc1.yaml
 uv run incident-center eval --cases s07-inc1 s01-gateway-latency --configs C1 C2 --runs 3            # suite
 uv run incident-center aggregate --step F.1                                                          # pass rate, pass^3, cost per success
 uv run incident-center aggregate --step F.1 --by-role                                                # tokens and cost per role (from the spans)
-uv run incident-center decide --step F.1 --rule team                                                 # the decision rule
+uv run incident-center decide --step F.1 --rule team --baseline "F.1 C1 orchestrator"                 # the decision rule
 uv run incident-center report                                                                        # results/REPORT.md
 ```
 
