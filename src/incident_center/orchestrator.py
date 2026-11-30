@@ -93,6 +93,8 @@ async def _delegate(ctx: RunContext[TeamState], role: str, agent: Agent, prompt:
     team.asks[role] = team.count(role) + 1
     run = await arun_role(role, team.models[role], agent, prompt, team.deps, limits)
     team.roles.append(run)
+    if team.deps.checkpoint and run.outcome != "service_error":
+        team.deps.checkpoint.agent_done(role, run.output)  # step 8.1: saved after each delegated agent returns
     team.delegations.append({
         "caller": "orchestrator",
         "callee": role,

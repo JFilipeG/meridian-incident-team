@@ -39,6 +39,7 @@ from pydantic_ai.messages import ModelMessage
 from pydantic_ai.usage import UsageLimits
 
 from incident_center.agent import IncidentDeps, IncidentReport, build_prompt
+from incident_center.checkpoint import Crash
 from incident_center.contracts import Finding, MitigationResult, Verdict
 from incident_center.recorder import redact, usage_from_messages
 from incident_center.mitigation import MITIGATION_LIMITS, actions_from_trace, build_mitigation_agent, build_mitigation_prompt
@@ -105,6 +106,8 @@ async def arun_role(role: str, model: Any, agent: Agent, prompt: str, deps: Inci
     with capture_run_messages() as messages:
         try:
             run.output = (await agent.run(prompt, deps=deps, usage_limits=limits)).output
+        except Crash:
+            raise  # step 8.1: an injected crash stops the whole run, as a real one would; it is not an agent failure
         except Exception as error:  # noqa: BLE001 - sorted by outcome_of
             run.outcome, run.error = outcome_of(error)
     run.messages = list(messages)
@@ -165,7 +168,8 @@ def team_report(incident_id: str, component: str, findings: list[Finding], mitig
 
 def run_pipeline(deps: IncidentDeps, brief: dict[str, Any], models: dict[str, Any], incident_id: str, on_role=None) -> TeamRun:
     """The four agents in fixed order on one incident. `models` maps each role to its model (a model string, or a
-    model object in tests). `on_role(run)` is called after each agent, so the CLI can print as the team goes."""
+    model object in tests). `on_role(run)` is called after each agent, so the CLI can print as the team goes.
+    Step 8.1: with deps.checkpoint, each agent's contract is saved when it returns (and actions as they run)."""
     roles: list[RoleRun] = []
     component = deps.component or "unknown"
 
@@ -174,6 +178,8 @@ def run_pipeline(deps: IncidentDeps, brief: dict[str, Any], models: dict[str, An
         roles.append(run)
         if on_role:
             on_role(run)
+        if deps.checkpoint and run.outcome != "service_error":
+            deps.checkpoint.agent_done(run.role, run.output)  # may raise Crash at "after:<role>" (crash injection)
         return run.outcome == "service_error"
 
     def stopped(run: RoleRun, findings: list[Finding], mitigation: MitigationResult | None = None) -> TeamRun:

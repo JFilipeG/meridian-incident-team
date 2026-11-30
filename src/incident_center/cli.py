@@ -14,6 +14,7 @@ Step 7.4: `role --role mitigation --findings <file.json>` runs the mitigation ag
 Step 7.5: `role --role reviewer --apply "<action> <target>"` runs the reviewer alone after the harness applies the action.
 Step 7.6: `team --scenario <file>` runs the four agents in a fixed pipeline (pipeline.py), recorded like a single run.
 Step 7.7: `team --mode orchestrator` runs them under an orchestrator agent (orchestrator.py).
+Step 8.1: every team run saves a checkpoint; `--crash-at <point> [--kill]` injects a crash (checkpoint.py).
 """
 
 from __future__ import annotations
@@ -34,7 +35,8 @@ from pydantic_ai import capture_run_messages  # noqa: E402
 from pydantic_ai.exceptions import ModelAPIError, UnexpectedModelBehavior, UsageLimitExceeded  # noqa: E402
 
 from incident_center.agent import ACTION_TOOLS, INSTRUCTIONS, READING_TOOLS, IncidentDeps, IncidentReport, build_agent, build_prompt  # noqa: E402
-from incident_center.config import resolve_model, team_configuration  # noqa: E402
+from incident_center.config import PROJECT_ROOT, resolve_model, team_configuration  # noqa: E402
+from incident_center.checkpoint import Checkpoint, Crash  # noqa: E402
 from incident_center.gatekeeper import list_catalog, write_lock  # noqa: E402
 from incident_center.mcp_client import CATALOGS, build_toolsets, catalog_servers  # noqa: E402
 from incident_center.handover import as_instructions, find_handover, handover_findings, repeated_reads, write_handover  # noqa: E402
@@ -296,12 +298,19 @@ def role_alone(role: str, scenario: str, tier: str | None, detector: str | None 
     return code
 
 
-def team(scenario: str, tier: str | None, kind: str = "dev", detector: str | None = None, mode: str = "pipeline", config: str | None = None) -> int:
-    return team_once(scenario, tier, kind, detector, mode, config)[0]
+def team(scenario: str, tier: str | None, kind: str = "dev", detector: str | None = None, mode: str = "pipeline", config: str | None = None, crash_at: str | None = None, kill: bool = False) -> int:
+    return team_once(scenario, tier, kind, detector, mode, config, crash_at, kill)[0]
 
 
 def team_once(
-    scenario: str, tier: str | None = None, kind: str = "dev", detector: str | None = None, mode: str = "pipeline", config: str | None = None
+    scenario: str,
+    tier: str | None = None,
+    kind: str = "dev",
+    detector: str | None = None,
+    mode: str = "pipeline",
+    config: str | None = None,
+    crash_at: str | None = None,
+    kill: bool = False,
 ) -> tuple[int, dict | None]:
     """Step 7.6: one team run (pipeline.py), recorded in runs.jsonl like a single-agent run: same case checks, same
     fields, plus `roles` (each agent's model, outcome, model calls, tokens, cost, tool calls) and `team` (what was
@@ -336,6 +345,9 @@ def team_once(
     case = sim.scenario.scenario_id
     run_id = new_run_id(f"{case}-{config or mode}-{tier or ('' if config else 'default')}".rstrip("-"))
     incident_id = sim.scenario.incident.get("id", case)
+    # Step 8.1: every team run saves its checkpoint (state/checkpoints/<run_id>.json). crash_at injects a crash there:
+    # with kill, the process exits at once (a real kill); without, the run stops with Crash and is not recorded.
+    deps.checkpoint = Checkpoint.new(run_id, incident_id, brief, crash_at, kill)
     print(f"{case} | {configuration} ({mode}) | {model} | {kind} | acting as {identity['name']} ({identity['role']}) | run {run_id}")
     print(f"prompt: {build_prompt(brief)}\n")
 
@@ -349,12 +361,16 @@ def team_once(
 
     start_tick = sim.state.tick
     started = time.perf_counter()
-    if mode == "orchestrator":
-        result = run_orchestrator(deps, brief, models, incident_id)
-        for role_run in result.roles:  # printed after the run: sub-agents run inside the orchestrator's tools
-            show(role_run)
-    else:
-        result = run_pipeline(deps, brief, models, incident_id, on_role=show)
+    try:
+        if mode == "orchestrator":
+            result = run_orchestrator(deps, brief, models, incident_id)
+            for role_run in result.roles:  # printed after the run: sub-agents run inside the orchestrator's tools
+                show(role_run)
+        else:
+            result = run_pipeline(deps, brief, models, incident_id, on_role=show)
+    except Crash as crash:
+        print(f"\nCRASHED at {crash}: not recorded. Checkpoint: {deps.checkpoint.path.relative_to(PROJECT_ROOT)} (last saved: {deps.checkpoint.data['last']})")
+        return 5, None
     latency_s = time.perf_counter() - started
     for call in deps.tools.trace:
         print(f"  {call.time} {call.tool}({call.args}) {'ERROR ' + call.error if call.error else 'ok'}")
@@ -386,6 +402,7 @@ def team_once(
     # One hash over every role's instructions as sent (static text + system map): a prompt edit in any agent of the
     # team changes it. The single agent's hash covers its one agent the same way.
     record["instructions_hash"] = instructions_hash("\n".join(sent_instructions(r.messages, r.role) for r in result.roles))
+    record["checkpoint"] = str(deps.checkpoint.path.relative_to(PROJECT_ROOT))  # step 8.1
     record["team_mode"] = mode  # step 7.8: pipeline or orchestrator, also when the configuration is a C id
     # Per agent (ticket 40): model, outcome, model calls, tokens, cost, tool calls, latency. An agent called twice
     # by the orchestrator has two RoleRuns; here they are summed under its role, with `runs` saying how many.
@@ -542,6 +559,8 @@ def main() -> None:
     team_parser.add_argument("--kind", choices=["dev", "experiment"], default="dev")
     team_parser.add_argument("--detector", choices=list(DETECTORS), default=None)
     team_parser.add_argument("--mode", choices=["pipeline", "orchestrator"], default="pipeline", help="pipeline (7.6, fixed order in code) or orchestrator (7.7, an agent decides)")
+    team_parser.add_argument("--crash-at", help="Step 8.1: inject a crash at a point: after:<role>, approval:<n>, action:<n>:unsaved, action:<n>:done")
+    team_parser.add_argument("--kill", action="store_true", help="Step 8.1: with --crash-at, end the process at once (os._exit), as a kill does")
     team_parser.add_argument("--config", help="Step 7.8: a team configuration from configs/team.yaml (C1-C6): mode and model per role; overrides --model and --mode")
     lock_parser = commands.add_parser("lock-mcp", help="Write configs/mcp.lock.json from the current MCP catalog.")
     lock_parser.add_argument(
@@ -580,7 +599,7 @@ def main() -> None:
     if args.command in ("role", "specialist"):
         raise SystemExit(role_alone(args.role, args.scenario, args.tier, args.detector, args.findings, args.apply))
     if args.command == "team":
-        raise SystemExit(team(args.scenario, args.tier, args.kind, args.detector, args.mode, args.config))
+        raise SystemExit(team(args.scenario, args.tier, args.kind, args.detector, args.mode, args.config, args.crash_at, args.kill))
     if args.command == "eval":
         raise SystemExit(evaluate(args.cases, args.tiers, args.runs, args.kind, args.catalog, args.detector, args.configs))
     raise SystemExit(run(args.scenario, args.tier, args.kind, args.catalog, args.memory_file, args.detector))

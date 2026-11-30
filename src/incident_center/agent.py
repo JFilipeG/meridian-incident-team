@@ -96,6 +96,11 @@ class IncidentDeps:
     handover: str | None = None
     handover_findings: dict[str, str] = field(default_factory=dict)
     served_from_handover: list[str] = field(default_factory=list)
+    # Step 8.1: the incident's checkpoint (checkpoint.Checkpoint), saved after each step of a team run. None: no saving.
+    checkpoint: Any = None
+    # Step 8.3: the simulated tick a resumed run started at. An action after a resume needs a metrics read of its
+    # target taken after this tick (permissions.py): the evidence from before the crash may no longer hold.
+    resumed_at: int | None = None
 
 
 class IncidentReport(BaseModel):
@@ -316,7 +321,7 @@ def _incident_id(ctx: RunContext[IncidentDeps]) -> str:
     return ctx.deps.tools.sim.scenario.incident["id"]
 
 
-def _act(ctx: RunContext[IncidentDeps], action: str, target: str, attempt: int, run) -> dict[str, Any]:
+def _act(ctx: RunContext[IncidentDeps], action: str, target: str, attempt: int, run, approval_ref: str | None = None) -> dict[str, Any]:
     """Build the key, guard a new attempt, run the action, annotate the result (actions.py)."""
     key = intent_key(_incident_id(ctx), action, target, attempt)
     if attempt > 1:
@@ -327,7 +332,14 @@ def _act(ctx: RunContext[IncidentDeps], action: str, target: str, attempt: int, 
                 raise KeyError(f"Refused: {refusal}")  # traced under the action's name, counts as a tool error
 
             return ctx.deps.tools.record_call(action, {"target": target, "idempotency_key": key}, refuse)
-    return after_action(run(key), key)
+    # Step 8.1, the failure window: the intent and its key are saved BEFORE the action runs, the result after it
+    # (checkpoint.py). A crash in between leaves "started" with the key, and the resume asks the systems (step 8.2).
+    checkpoint = ctx.deps.checkpoint
+    step = checkpoint.action_started(action, target, key, approval_ref, ctx.deps.tools.sim.state.tick) if checkpoint else None
+    result = after_action(run(key), key)
+    if checkpoint:
+        checkpoint.action_done(step, str(result.get("outcome") or result.get("status") or "unknown"), ctx.deps.tools.sim.state.tick)
+    return result
 
 
 def restart_instance(ctx: RunContext[IncidentDeps], instance_id: str, attempt: int = 1, confirmation_ref: str | None = None) -> dict[str, Any]:
@@ -340,7 +352,7 @@ def restart_instance(ctx: RunContext[IncidentDeps], instance_id: str, attempt: i
     Needs a read_metrics of the instance's component from the last 10 minutes.
     """
     # The permission and approval checks are not here: the hook runs them before this function (permissions.py).
-    return _act(ctx, "restart_instance", instance_id, attempt, lambda key: ctx.deps.tools.restart_instance(instance_id, idempotency_key=key, confirmation_ref=confirmation_ref))
+    return _act(ctx, "restart_instance", instance_id, attempt, lambda key: ctx.deps.tools.restart_instance(instance_id, idempotency_key=key, confirmation_ref=confirmation_ref), confirmation_ref)
 
 
 def rollback_change(ctx: RunContext[IncidentDeps], change_id: str, attempt: int = 1, confirmation_ref: str | None = None) -> dict[str, Any]:
@@ -348,7 +360,7 @@ def rollback_change(ctx: RunContext[IncidentDeps], change_id: str, attempt: int 
     back twice. attempt=2 only for a deliberate second rollback. A change on a critical component needs the
     approval_ref of request_approval as confirmation_ref.
     """
-    return _act(ctx, "rollback_change", change_id, attempt, lambda key: ctx.deps.tools.rollback_change(change_id, idempotency_key=key, confirmation_ref=confirmation_ref))
+    return _act(ctx, "rollback_change", change_id, attempt, lambda key: ctx.deps.tools.rollback_change(change_id, idempotency_key=key, confirmation_ref=confirmation_ref), confirmation_ref)
 
 
 def request_approval(ctx: RunContext[IncidentDeps], action: Literal["restart_instance", "rollback_change"], target: str, reason: str) -> dict[str, Any]:
@@ -359,7 +371,11 @@ def request_approval(ctx: RunContext[IncidentDeps], action: Literal["restart_ins
     """
     # The approver's role is chosen by the harness, never by the model, and is never the requester's own (Class 5).
     approver = approver_for(ctx.deps.identity["role"], load_approval_policy())
-    return ctx.deps.tools.request_approval(action, target, reason, approver_role=approver)
+    result = ctx.deps.tools.request_approval(action, target, reason, approver_role=approver)
+    if ctx.deps.checkpoint and result.get("status") == "approved":
+        # Step 8.1: saved with its step and its time, so a resume can tell whether it is still valid (step 8.3).
+        ctx.deps.checkpoint.approval(action, target, result["approval_ref"], ctx.deps.tools.sim.state.tick)
+    return result
 
 
 def action_status(ctx: RunContext[IncidentDeps], idempotency_key: str) -> dict[str, Any]:
