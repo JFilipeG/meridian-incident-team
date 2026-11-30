@@ -12,6 +12,7 @@ What a line holds:
 
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import json
 import re
@@ -39,6 +40,7 @@ from meridian.simulator import Simulator
 from meridian.tools import ToolCall
 
 RUNS_FILE = PROJECT_ROOT / "results" / "runs.jsonl"
+LOCK_FILE = PROJECT_ROOT / "results" / ".runs.lock"  # not committed (.gitignore)
 CHECKS_DIR = PROJECT_ROOT / "cases" / "checks"  # pass/fail criteria per case; the agent never sees them
 # runs.jsonl is committed. Provider error bodies can echo part of an API key ("Incorrect API key provided: sk-...").
 _KEY_PATTERN = re.compile(r"sk-[A-Za-z0-9_*.-]+")
@@ -154,6 +156,18 @@ def next_run_number(case: str, configuration: str, models: dict[str, str], kind:
 def append_run(record: dict[str, Any]) -> Path:
     """Append one line. Mode "a" only: this module never rewrites or truncates the file."""
     RUNS_FILE.parent.mkdir(parents=True, exist_ok=True)
+    # Step 7.9: one suite per team configuration runs at the same time (6 processes). An exclusive lock around the
+    # append keeps two records from interleaving in one line (a record can be larger than one write). run_number is
+    # counted per configuration, so processes of different configurations never compete for the same number.
+    with LOCK_FILE.open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            return _append(record)
+        finally:
+            fcntl.flock(lock, fcntl.LOCK_UN)
+
+
+def _append(record: dict[str, Any]) -> Path:
     # If the last line was cut off (a run killed mid-write), start on a new line, so this record does not merge
     # into the broken one. Still only appending: the broken line stays as it is.
     needs_newline = RUNS_FILE.exists() and RUNS_FILE.stat().st_size > 0 and not RUNS_FILE.read_bytes().endswith(b"\n")
