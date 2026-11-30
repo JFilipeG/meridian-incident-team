@@ -674,6 +674,7 @@ def main() -> None:
     decide_parser.add_argument("--kind", choices=["experiment", "dev", "all"], default="experiment")
     decide_parser.add_argument("--step", dest="steps", nargs="+", help="Only these steps (e.g. 6.4)")
     decide_parser.add_argument("--baseline", help="Baseline group (default: configs/decision.yaml)")
+    decide_parser.add_argument("--rule", choices=["single", "team"], default="single", help="Step 9.4: team = the team section of configs/decision.yaml (baseline C1, the team's cases)")
     spec_parser = commands.add_parser("role", aliases=["specialist"], help="Steps 7.2-7.4: run one agent of the team alone (not recorded).")
     spec_parser.add_argument("--role", choices=[*ROLES, "mitigation", "reviewer"], required=True)
     spec_parser.add_argument("--apply", nargs="+", help='reviewer only: actions the harness runs first, e.g. "rollback_change CHG-4490"')
@@ -729,6 +730,8 @@ def main() -> None:
         raise SystemExit(0)
     if args.command == "decide":
         rule = decision.load_rule()
+        if args.rule == "team":
+            rule = {**rule, **rule["team"]}  # step 9.4: same thresholds, the team's baseline and P1 cases
         try:
             decisions = decision.decide(load_runs(kind=args.kind, steps=args.steps), rule, args.baseline)
         except ValueError as error:
