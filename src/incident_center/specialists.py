@@ -79,10 +79,13 @@ You have a few reads, not an exhaustive search: return your Finding as soon as t
 """
 
 
-def search_tickets(ctx: RunContext[IncidentDeps], text: str | None = None, status: str | None = None, component: str | None = None) -> dict:
-    """Search tickets (incidents, changes, planned work) by text, status or component. Returns keys and summaries;
-    read_ticket gives the description."""
-    return ctx.deps.tools.search_tickets(text=text, status=status, component=component)
+def search_tickets(ctx: RunContext[IncidentDeps], text: str | None = None, component: str | None = None) -> dict:
+    """Search tickets (incidents, changes, planned work) by text or component, whatever their status. Returns keys
+    and summaries; read_ticket gives the description."""
+    # Class 2, a tool the model cannot misuse: no status filter. It is an exact match on the ticket's status, and a
+    # live run (gpt-4.1-mini, results/steps/7.3.md) asked for status "open" and so missed the maintenance ticket,
+    # which is "In Progress", then reported no planned work. A component has a few tickets: return them all.
+    return ctx.deps.tools.search_tickets(text=text, component=component)
 
 
 def read_ticket(ctx: RunContext[IncidentDeps], key: str) -> dict:
