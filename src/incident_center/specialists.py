@@ -1,4 +1,5 @@
-"""Step 7.2: the read-only specialists of the incident team. 7.2: network. (7.3 adds database.)
+"""Step 7.2: the read-only specialists of the incident team. 7.2: network. 7.3: database (same builder, its own
+tools and instructions: ROLES).
 
 Class 7, a subagent gets part of the task: the specialist investigates one side of the incident and hands back a
 Finding (contracts.py). It does not decide or act: mitigation (7.4) does, after reading the findings. Splitting
@@ -10,8 +11,13 @@ it was never given cannot be called, whatever a log line or the model says (Pyda
 with a retry, and the simulator never sees the call). No MCP servers either: their toolsets include writes
 (incidents.report_event, tickets); reporting events is the team's job, not a specialist's.
 
-Same guards as the single agent on what it reads: personal data masked and instructions in logs withheld
-(guardrails.py, class 5) before the model sees a tool result.
+Class 7, distinct responsibilities: each specialist has its own side of the incident and only the tools for it.
+Network reads links and changes; database reads reference-db and the tickets, where planned work is announced
+(UC-30: a maintenance window that rules out one fix). Two agents with the same tools and a different prompt would be
+one agent twice.
+
+Same guards as the single agent on what it reads: personal data masked and instructions in logs and tickets
+withheld (guardrails.py, class 5) before the model sees a tool result.
 Course lab: gen-ai-course 07-multi-agent lab/team.py (commit 090dde4), AGENTS / build.
 """
 
@@ -24,6 +30,8 @@ from pydantic_ai import Agent, ModelRetry, RunContext
 from pydantic_ai.capabilities import Hooks
 from pydantic_ai.tools import ToolDefinition
 from pydantic_ai.usage import UsageLimits
+
+from meridian.tools import ToolCall
 
 from incident_center.agent import READING_TOOLS, IncidentDeps, describe_system
 from incident_center.contracts import Finding
@@ -48,6 +56,44 @@ Return a Finding with role "network":
 - suggested_action: one action and its target that would fix it (e.g. "rollback_change CHG-1234"), or empty.
 You have a few reads, not an exhaustive search: return your Finding as soon as the evidence answers the question.
 """
+
+# Step 7.3. Tickets are read natively (MeridianTools), not through the MCP tickets server: that server also writes
+# (comments, links), and a specialist must not. The results still pass the injection guard: both tool names are in
+# configs/guardrails.yaml untrusted_tools, since a ticket is text written by other people.
+DATABASE_TOOLS = ["read_metrics", "read_alert", "summarize_logs", "read_log_lines", "recent_changes", "search_tickets", "read_ticket"]
+
+DATABASE_INSTRUCTIONS = """\
+You are the database specialist of the Meridian Exchange incident team. You investigate; you never act, and you
+have no action tools. Another agent decides what to do from your finding.
+Your side of the incident: reference-db, the database every other component depends on. Read its metrics (per
+instance) and logs, its recent changes, and the tickets about it (search_tickets with component reference-db, then
+read_ticket): planned maintenance and other planned work are announced there.
+Return a Finding with role "database":
+- status cause_found when the evidence shows a database cause; no_issue when you checked and the database is fine
+  (say what you checked in cause); insufficient_information when the tools give no usable data.
+- evidence: the ids of the tool results you rely on (source_ref, log line ref, change_id, ticket key), copied exactly.
+- constraints: facts that limit what others may do, with their time window if any (e.g. "reference-db site X in
+  maintenance until 13:00: do not move services to site X"). Report them even when the database is not the cause.
+- suggested_action: one action and its target that would fix it, or empty.
+You have a few reads, not an exhaustive search: return your Finding as soon as the evidence answers the question.
+"""
+
+
+def search_tickets(ctx: RunContext[IncidentDeps], text: str | None = None, status: str | None = None, component: str | None = None) -> dict:
+    """Search tickets (incidents, changes, planned work) by text, status or component. Returns keys and summaries;
+    read_ticket gives the description."""
+    return ctx.deps.tools.search_tickets(text=text, status=status, component=component)
+
+
+def read_ticket(ctx: RunContext[IncidentDeps], key: str) -> dict:
+    """One ticket with its description and comments, e.g. key MRX-1234."""
+    return ctx.deps.tools.read_ticket(key)
+
+
+ROLES = {
+    "network": (NETWORK_TOOLS, NETWORK_INSTRUCTIONS),
+    "database": (DATABASE_TOOLS, DATABASE_INSTRUCTIONS),
+}
 
 
 # Class 7, delegating with limits (course lab: MAX_TOOL_CALLS = 6 per agent). Measured on UC-05 before this limit
@@ -88,19 +134,19 @@ def reads_left(counter: list[int]):
 
 
 def _tool(name: str):
-    return next(tool for tool in READING_TOOLS if tool.__name__ == name)
+    return next(tool for tool in READING_TOOLS + [search_tickets, read_ticket] if tool.__name__ == name)
 
 
-def ids_in_run(trace: list[Any]) -> set[str]:
-    """Every id this run's tools returned: values of keys named *ref or *_id (source_ref, ref, change_id,
-    alert_id...), found anywhere in the results. Exact ids, not a text search: a substring match would accept
+def ids_in_run(trace: list[ToolCall]) -> set[str]:
+    """Every id this run's tools returned: values of keys named *ref, *_id or key (source_ref, ref, change_id,
+    alert_id, a ticket's key), found anywhere in the results. Exact ids, not a text search: a substring match would accept
     "down" or "order-gateway" as evidence, because those words appear in some result."""
     found: set[str] = set()
 
     def walk(value: Any) -> None:
         if isinstance(value, dict):
             for key, inner in value.items():
-                if isinstance(inner, str) and (key.endswith("ref") or key.endswith("_id")):
+                if isinstance(inner, str) and (key.endswith("ref") or key.endswith("_id") or key == "key"):
                     found.add(inner)
                 walk(inner)
         elif isinstance(value, list):
@@ -113,18 +159,20 @@ def ids_in_run(trace: list[Any]) -> set[str]:
     return found
 
 
-def build_network_agent(model: str) -> Agent[IncidentDeps, Finding]:
+def build_specialist(role: str, model: Any) -> Agent[IncidentDeps, Finding]:
+    """A read-only specialist for `role` (a key of ROLES), on `model` (a model name, or a model object in tests)."""
+    tools, instructions = ROLES[role]
     agent = Agent(
         model,
         deps_type=IncidentDeps,
         output_type=Finding,
-        instructions=NETWORK_INSTRUCTIONS,
+        instructions=instructions,
         # No before-tool permission hook: there is no action to allow or refuse. The after-tool guard stays.
         capabilities=[Hooks(after_tool_execute=guard_tool_result)],
         retries=2,
     )
     reads = [0]
-    for name in NETWORK_TOOLS:
+    for name in tools:
         agent.tool(with_read_limit(_tool(name), reads), prepare=reads_left(reads))
 
     @agent.instructions
@@ -137,12 +185,12 @@ def build_network_agent(model: str) -> Agent[IncidentDeps, Finding]:
         # appear in a tool result of this run (the simulator's trace, not the model's memory of it). A finding the
         # next agent acts on cannot rest on an id the specialist never read. Possible here, and not for the single
         # agent in 6.3, because a specialist has no MCP tools: all its results are in the simulator's trace.
-        if finding.role != "network":
-            raise ModelRetry('You are the network specialist: role must be "network".')
+        if finding.role != role:
+            raise ModelRetry(f'You are the {role} specialist: role must be "{role}".')
         seen = ids_in_run(ctx.deps.tools.trace)
         missing = [ref for ref in finding.evidence if ref not in seen]
         if missing:
-            raise ModelRetry(f"These evidence ids are not in any tool result of this run: {', '.join(missing)}. Cite source_ref values exactly as returned.")
+            raise ModelRetry(f"These evidence ids are not in any tool result of this run: {', '.join(missing)}. Cite ids exactly as returned.")
         return finding
 
     return agent

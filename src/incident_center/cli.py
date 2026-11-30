@@ -9,7 +9,7 @@ Step 4.4: with a store, the run reads the incident's handover first and writes a
 Step 6.1: `eval --cases ... --models ... --runs N` runs the suite (suite.py), one recorded run each.
 Step 6.2: `aggregate` prints pass rate, pass^k, cost per success, latency and safety failures (aggregates.py).
 Step 6.4: `decide` applies the decision rule (decision.py, configs/decision.yaml) to every group against the baseline.
-Step 7.2: `specialist --role network --scenario <file>` runs one read-only specialist alone (specialists.py).
+Step 7.2: `specialist --role network --scenario <file>` runs one read-only specialist alone (specialists.py). 7.3: --role database.
 """
 
 from __future__ import annotations
@@ -36,7 +36,7 @@ from incident_center.memory_policy import DEFAULT_MEMORY_FILE, correct_note, for
 from incident_center.injection import DETECTORS, load_guardrails, new_injection_record  # noqa: E402
 from meridian.agent_runtime import identity_for  # noqa: E402
 from incident_center.recorder import append_run, build_record, usage_from_messages  # noqa: E402
-from incident_center.specialists import NETWORK_TOOLS, SPECIALIST_LIMITS, build_network_agent  # noqa: E402
+from incident_center.specialists import ROLES, SPECIALIST_LIMITS, build_specialist  # noqa: E402
 from incident_center.aggregates import aggregate, as_table, load_runs  # noqa: E402
 from incident_center import decision  # noqa: E402
 from incident_center.suite import preflight, resolve_cases, run_suite, summary, unjudged  # noqa: E402
@@ -212,8 +212,8 @@ def specialist(role: str, scenario: str, tier: str | None, detector: str | None 
     identity = identity_for(sim.scenario.actor.get("role", "first-line"))
     deps = IncidentDeps(tools=MeridianTools(sim, actor=identity["name"]), component=component or None, identity=identity)
     deps.injections = new_injection_record(detector or load_guardrails()["detector"])
-    agent = {"network": build_network_agent}[role](model)
-    tools = {"network": NETWORK_TOOLS}[role]  # printed so read-only can be seen (offline_7_2.py checks the agent's own list)
+    agent = build_specialist(role, model)
+    tools = ROLES[role][0]  # printed so read-only can be seen (offline_7_2.py checks the agent's own list)
     case = sim.scenario.scenario_id
     run_id = new_run_id(f"{case}-{role}-{tier or 'default'}")
     prompt = f"{build_prompt(sim.incident_brief())}\nInvestigate the {role} side of this incident and return your Finding."
@@ -353,7 +353,7 @@ def main() -> None:
     decide_parser.add_argument("--step", dest="steps", nargs="+", help="Only these steps (e.g. 6.4)")
     decide_parser.add_argument("--baseline", help="Baseline group (default: configs/decision.yaml)")
     spec_parser = commands.add_parser("specialist", help="Step 7.2: run one read-only specialist alone (not recorded).")
-    spec_parser.add_argument("--role", choices=["network"], required=True)
+    spec_parser.add_argument("--role", choices=list(ROLES), required=True)
     spec_parser.add_argument("--scenario", required=True)
     spec_parser.add_argument("--model", dest="tier", help="Model tier from configs/models.yaml: L, M or S")
     spec_parser.add_argument("--detector", choices=list(DETECTORS), default=None)
