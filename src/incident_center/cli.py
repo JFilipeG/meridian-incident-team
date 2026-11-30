@@ -36,7 +36,7 @@ from incident_center.memory_policy import DEFAULT_MEMORY_FILE, correct_note, for
 from incident_center.injection import DETECTORS, load_guardrails, new_injection_record  # noqa: E402
 from meridian.agent_runtime import identity_for  # noqa: E402
 from incident_center.recorder import append_run, build_record, usage_from_messages  # noqa: E402
-from incident_center.specialists import NETWORK_TOOLS, build_network_agent  # noqa: E402
+from incident_center.specialists import NETWORK_TOOLS, SPECIALIST_LIMITS, build_network_agent  # noqa: E402
 from incident_center.aggregates import aggregate, as_table, load_runs  # noqa: E402
 from incident_center import decision  # noqa: E402
 from incident_center.suite import preflight, resolve_cases, run_suite, summary, unjudged  # noqa: E402
@@ -221,7 +221,7 @@ def specialist(role: str, scenario: str, tier: str | None, detector: str | None 
     code, output = 0, None
     with capture_run_messages() as messages:
         try:
-            output = agent.run_sync(prompt, deps=deps).output
+            output = agent.run_sync(prompt, deps=deps, usage_limits=SPECIALIST_LIMITS).output
         except UnexpectedModelBehavior as error:
             print(f"FAILED: no valid Finding: {error}")
             code = 1
@@ -229,8 +229,8 @@ def specialist(role: str, scenario: str, tier: str | None, detector: str | None 
             print(f"FAILED: model service error ({type(error).__name__}): {error.message}")
             code = 3
         except UsageLimitExceeded as error:
-            # PydanticAI's default cap of 50 model requests per run: a specialist that hits it is going round in
-            # circles (class 8, a failure with no error). Kept as a failed run, with its trace, not a crash.
+            # SPECIALIST_LIMITS reached: the specialist kept calling tools after its reads ran out (a loop, class 8:
+            # a failure with no error). Kept as a failed run, with its trace, not a crash.
             print(f"FAILED: request limit reached (a loop): {error}")
             code = 1
     for call in deps.tools.trace:

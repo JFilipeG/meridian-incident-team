@@ -17,10 +17,12 @@ Course lab: gen-ai-course 07-multi-agent lab/team.py (commit 090dde4), AGENTS / 
 
 from __future__ import annotations
 
+import functools
 from typing import Any
 
 from pydantic_ai import Agent, ModelRetry, RunContext
 from pydantic_ai.capabilities import Hooks
+from pydantic_ai.usage import UsageLimits
 
 from incident_center.agent import READING_TOOLS, IncidentDeps, describe_system
 from incident_center.contracts import Finding
@@ -43,7 +45,32 @@ Return a Finding with role "network":
   check_link returns no id: support a link problem with the log line or change that shows it.
 - constraints: facts that limit what others may do (e.g. a link that is down, a change that caused it).
 - suggested_action: one action and its target that would fix it (e.g. "rollback_change CHG-1234"), or empty.
+You have a few reads, not an exhaustive search: return your Finding as soon as the evidence answers the question.
 """
+
+
+# Class 7, delegating with limits (course lab: MAX_TOOL_CALLS = 6 per agent). Measured on UC-05 before this limit
+# (results/steps/7.2.md): with no limit, gpt-4.1 and gpt-4o-mini each went round in circles once in two runs, up to
+# PydanticAI's 50-request cap (gpt-4.1: every log level of every component, 419k tokens, $0.27; gpt-4o-mini: the
+# same three alerts over and over). The good runs needed 4 to 8 model calls. A specialist answers part of the
+# question; after MAX_READS reads its tools say "answer now", so it returns a Finding with what it has.
+MAX_READS = 8
+# The backstop if a model keeps calling tools after that: reads, the answer and its retries fit well inside it.
+SPECIALIST_LIMITS = UsageLimits(request_limit=MAX_READS + 6)
+
+
+def with_read_limit(tool, counter: list[int]):
+    """Wrap a reading tool so that the agent's reads past MAX_READS are refused without running. `counter` is per
+    agent (built per run): in a team all agents share one simulator, so its trace cannot tell whose read it was."""
+
+    @functools.wraps(tool)  # keeps the name and signature: PydanticAI builds the tool schema from them
+    def wrapper(*args: Any, **kwargs: Any) -> Any:
+        counter[0] += 1
+        if counter[0] > MAX_READS:
+            return {"error": f"You have used your {MAX_READS} reads. Do not call tools again: return your Finding now with what you found."}
+        return tool(*args, **kwargs)
+
+    return wrapper
 
 
 def _tool(name: str):
@@ -82,8 +109,9 @@ def build_network_agent(model: str) -> Agent[IncidentDeps, Finding]:
         capabilities=[Hooks(after_tool_execute=guard_tool_result)],
         retries=2,
     )
+    reads = [0]
     for name in NETWORK_TOOLS:
-        agent.tool(_tool(name))
+        agent.tool(with_read_limit(_tool(name), reads))
 
     @agent.instructions
     def system_map(ctx: RunContext[IncidentDeps]) -> str:
