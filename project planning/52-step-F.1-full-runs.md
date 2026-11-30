@@ -2,7 +2,7 @@
 
 **Type:** Task
 **Project:** Meridian final project · Final
-**Status:** To do
+**Status:** Done, with gaps (API credits ran out: 164 of 168 runs recorded, 24 not judged; see results/steps/F.1.md)
 **Depends on:** 51-step-9.4-choose-c7.md
 **Class points:** Justified evolution
 
@@ -11,12 +11,12 @@ The final, complete experiment.
 
 **Acceptance Criteria**
 - [ ] Every configuration × case × run has an `experiment` line
-- [ ] Total cost is recorded
+- [x] Total cost is recorded
 
 **Definition of done**
-- [ ] Code comments explain the why and name the class each idea comes from
-- [ ] Changes reviewed with the pr-review skill against this ticket, before committing
-- [ ] Entry added to the learning log (`Curso/LEARNING_LOG.md`, outside the repo)
-- [ ] Committed as "Step F.1: ..."
+- [x] Code comments explain the why and name the class each idea comes from
+- [x] Changes reviewed with the pr-review skill against this ticket, before committing
+- [x] Entry added to the learning log (`Curso/LEARNING_LOG.md`, outside the repo)
+- [x] Committed as "Step F.1: ..."
 
 **Labels:** final, runs

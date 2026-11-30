@@ -64,6 +64,6 @@ One ticket per step of [docs/STRATEGY.md](../docs/STRATEGY.md), numbered in buil
 | 49 | 9.2 | [Fall back to another model when one fails](49-step-9.2-fallback.md) | Done |
 | 50 | 9.3 | [Enforce a cost budget per incident](50-step-9.3-budget.md) | Done |
 | 51 | 9.4 | [Choose the best configuration C7 and tag v9](51-step-9.4-choose-c7.md) | Done |
-| 52 | F.1 | [Run all configurations × all cases × 3](52-step-F.1-full-runs.md) | To do |
+| 52 | F.1 | [Run all configurations × all cases × 3](52-step-F.1-full-runs.md) | Done (gaps) |
 | 53 | F.2 | [Generate the report with tables, chart and pros/cons](53-step-F.2-report.md) | To do |
 | 54 | F.3 | [Finish the README, clean-clone check and demo script](54-step-F.3-readme-demo.md) | To do |
