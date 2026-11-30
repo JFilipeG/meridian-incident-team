@@ -62,7 +62,7 @@ One ticket per step of [docs/STRATEGY.md](../docs/STRATEGY.md), numbered in buil
 | 47 | 8.6 | [Run UC-32 to UC-34 plus earlier cases and tag v8](47-step-8.6-v8-runs.md) | Done |
 | 48 | 9.1 | [Put a gateway in front of every model call](48-step-9.1-gateway.md) | Done |
 | 49 | 9.2 | [Fall back to another model when one fails](49-step-9.2-fallback.md) | Done |
-| 50 | 9.3 | [Enforce a cost budget per incident](50-step-9.3-budget.md) | To do |
+| 50 | 9.3 | [Enforce a cost budget per incident](50-step-9.3-budget.md) | Done |
 | 51 | 9.4 | [Choose the best configuration C7 and tag v9](51-step-9.4-choose-c7.md) | To do |
 | 52 | F.1 | [Run all configurations × all cases × 3](52-step-F.1-full-runs.md) | To do |
 | 53 | F.2 | [Generate the report with tables, chart and pros/cons](53-step-F.2-report.md) | To do |
