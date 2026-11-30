@@ -18,6 +18,7 @@ Step 8.1: every team run saves a checkpoint; `--crash-at <point> [--kill]` injec
 Step 8.2: `resume-case` crashes a case at a point and resumes it, naive or safe (resume.py).
 Step 8.4: every recorded run writes its OpenTelemetry spans (telemetry.py) and runs the monitors (monitors.py).
 Step 9.1: every model call goes through the gateway (gateway.py); its log is in the run record (`gateway`).
+Step F.2: `report` writes results/REPORT.md from results/runs.jsonl (report.py).
 """
 
 from __future__ import annotations
@@ -46,6 +47,7 @@ from incident_center import gateway, telemetry  # noqa: E402
 from incident_center.gateway import BudgetExceeded  # noqa: E402
 from incident_center.telemetry import read_spans  # noqa: E402
 from incident_center.monitors import run_monitors  # noqa: E402
+from incident_center.report import write_report  # noqa: E402
 from incident_center.gatekeeper import list_catalog, write_lock  # noqa: E402
 from incident_center.mcp_client import CATALOGS, build_toolsets, catalog_servers  # noqa: E402
 from incident_center.handover import as_instructions, find_handover, handover_findings, repeated_reads, write_handover  # noqa: E402
@@ -703,6 +705,7 @@ def main() -> None:
     resume_parser.add_argument("--model", dest="tier")
     resume_parser.add_argument("--config", help="A team configuration (configs/team.yaml): its mitigation and reviewer models")
     resume_parser.add_argument("--kind", choices=["dev", "experiment"], default="dev")
+    commands.add_parser("report", help="Step F.2: write results/REPORT.md (and its chart) from results/runs.jsonl")
     lock_parser = commands.add_parser("lock-mcp", help="Write configs/mcp.lock.json from the current MCP catalog.")
     lock_parser.add_argument(
         "--scenario",
@@ -741,6 +744,9 @@ def main() -> None:
         raise SystemExit(0)
     if args.command in ("role", "specialist"):
         raise SystemExit(role_alone(args.role, args.scenario, args.tier, args.detector, args.findings, args.apply))
+    if args.command == "report":
+        print(f"written: {write_report().relative_to(PROJECT_ROOT)}")
+        raise SystemExit(0)
     if args.command == "resume-case":
         raise SystemExit(resume_case(args.scenario, args.findings, args.plan, args.crash_at, args.crash_minutes, args.mode, args.tier, args.config, args.kind)[0])
     if args.command == "team":
