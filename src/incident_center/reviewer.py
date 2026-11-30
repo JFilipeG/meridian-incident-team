@@ -76,7 +76,14 @@ def build_reviewer_agent(model: Any) -> Agent[IncidentDeps, Verdict]:
     @agent.output_validator
     def verdict_matches_the_systems(ctx: RunContext[IncidentDeps], verdict: Verdict) -> Verdict:
         trace = ctx.deps.tools.trace
-        missing = [ref for ref in verdict.evidence if ref not in ids_in_run(trace)]
+        seen = ids_in_run(trace)
+        missing = [ref for ref in verdict.evidence if ref not in seen]
+        if missing and not verdict.recovered:
+            # A "not over" verdict with a misquoted id: keep the verdict, drop the ids that are not real. Live run
+            # (gpt-4.1-mini, results/steps/7.5.md): a right "not recovered" cited one id per reading
+            # (metrics/order-gateway/125...) where source_ref is one per read, and the run failed after its retries.
+            # Failing would lose a safe, correct answer; the strict check is for the claim that closes an incident.
+            return verdict.model_copy(update={"evidence": [ref for ref in verdict.evidence if ref in seen]})
         if missing:
             raise ModelRetry(f"These evidence ids are not in any tool result of this run: {', '.join(missing)}. Cite ids exactly as returned.")
         if verdict.recovered:
