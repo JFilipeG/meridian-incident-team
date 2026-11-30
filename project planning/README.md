@@ -51,7 +51,7 @@ One ticket per step of [docs/STRATEGY.md](../docs/STRATEGY.md), numbered in buil
 | 36 | 7.4 | [Build the mitigation agent, the only one that acts](36-step-7.4-mitigation-agent.md) | Done |
 | 37 | 7.5 | [Build the reviewer that checks the real state](37-step-7.5-reviewer-agent.md) | Done |
 | 38 | 7.6 | [Run the four agents in a fixed pipeline in code](38-step-7.6-pipeline.md) | Done |
-| 39 | 7.7 | [Build the orchestrator agent with the four agents as tools](39-step-7.7-orchestrator.md) | To do |
+| 39 | 7.7 | [Build the orchestrator agent with the four agents as tools](39-step-7.7-orchestrator.md) | Done |
 | 40 | 7.8 | [Set a model per role from config and record metrics per role](40-step-7.8-model-per-role.md) | To do |
 | 41 | 7.9 | [Run C1–C6 on the cases and tag v7](41-step-7.9-experiment-runs.md) | To do |
 | 42 | 8.1 | [Save a checkpoint after each incident step](42-step-8.1-checkpoint.md) | To do |
