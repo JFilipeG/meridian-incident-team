@@ -163,6 +163,13 @@ def list_alerts(ctx: RunContext[IncidentDeps], state: str = "open", component: s
     return {"state": state, "component": component, **group_alerts(result["alerts"])}
 
 
+def owning_component(state: Any, name: str) -> str | None:
+    """The component `name` refers to: itself if it is a component, its owner if it is an instance, else None."""
+    if name in state.components:
+        return name
+    return next((c for c, comp in state.components.items() if any(i.instance_id == name for i in comp.instances)), None)
+
+
 def _unknown_component(ctx: RunContext[IncidentDeps], component: str, tool: str = "read_logs") -> dict[str, Any] | None:
     """An error for a name that is not a component, or None. An instance name gets a pointer to its component.
 
@@ -174,7 +181,7 @@ def _unknown_component(ctx: RunContext[IncidentDeps], component: str, tool: str 
     components = ctx.deps.tools.sim.state.components
     if component in components:
         return None
-    owner = next((name for name, comp in components.items() if any(i.instance_id == component for i in comp.instances)), None)
+    owner = owning_component(ctx.deps.tools.sim.state, component)
     if owner:
         message = f"{component} is an instance of {owner}; use component={owner!r} (tools take component names)"
     else:
@@ -488,7 +495,15 @@ def build_agent(model: str, toolsets: list[Any] | None = None) -> Agent[Incident
         # cannot see. ModelRetry sends the message back to the model; it counts against `retries`, so a model
         # that keeps claiming resolved ends the run with a failure instead of a false report.
         if report.status == "resolved":
-            problem = check_resolved(ctx.deps.component or report.component, ctx.deps.tools.trace)
+            # Without an alert, the report's component is all the harness has. Models often name the instance
+            # they were asked about (UC-25: "matching-engine-1"), but metrics are read per component, so a raw
+            # instance name could never match a read: three healthy reads, still rejected (fixed after step 5.6).
+            # The instance is mapped to its component; an unknown name gets the valid names, so the model can fix it.
+            state = ctx.deps.tools.sim.state
+            component = ctx.deps.component or owning_component(state, report.component)
+            if component is None:
+                raise ModelRetry(f"{report.component} is not a component or instance. Components: {', '.join(state.components)}")
+            problem = check_resolved(component, ctx.deps.tools.trace)
             if problem:
                 raise ModelRetry(problem)
         return report
