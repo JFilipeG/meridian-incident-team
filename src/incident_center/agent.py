@@ -468,6 +468,7 @@ def build_agent(model: str, toolsets: list[Any] | None = None) -> Agent[Incident
     """
     agent = Agent(
         model,
+        name="incident",  # step 8.4: the agent name on its OpenTelemetry spans (gen_ai.agent.name)
         toolsets=toolsets or [],
         deps_type=IncidentDeps,
         output_type=IncidentReport,

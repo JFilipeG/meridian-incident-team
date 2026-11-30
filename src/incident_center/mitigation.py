@@ -125,6 +125,7 @@ def finish(ctx: RunContext[IncidentDeps], status: MitigationStatus, summary: str
 def build_mitigation_agent(model: Any) -> Agent[IncidentDeps, MitigationResult]:
     agent = Agent(
         model,
+        name="mitigation",  # step 8.4: the agent name on its OpenTelemetry spans (gen_ai.agent.name)
         deps_type=IncidentDeps,
         output_type=finish,  # an output function: its parameters are what the model fills, its return is the output
         instructions=INSTRUCTIONS,

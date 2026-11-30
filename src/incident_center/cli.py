@@ -16,6 +16,7 @@ Step 7.6: `team --scenario <file>` runs the four agents in a fixed pipeline (pip
 Step 7.7: `team --mode orchestrator` runs them under an orchestrator agent (orchestrator.py).
 Step 8.1: every team run saves a checkpoint; `--crash-at <point> [--kill]` injects a crash (checkpoint.py).
 Step 8.2: `resume-case` crashes a case at a point and resumes it, naive or safe (resume.py).
+Step 8.4: every recorded run writes its OpenTelemetry spans (telemetry.py) and runs the monitors (monitors.py).
 """
 
 from __future__ import annotations
@@ -26,6 +27,7 @@ import os
 import time
 import traceback
 from pathlib import Path
+from typing import Any
 
 from dotenv import load_dotenv
 
@@ -39,6 +41,9 @@ from incident_center.agent import ACTION_TOOLS, INSTRUCTIONS, READING_TOOLS, Inc
 from incident_center.config import PROJECT_ROOT, resolve_model, team_configuration  # noqa: E402
 from incident_center.checkpoint import Checkpoint, Crash  # noqa: E402
 from incident_center.resume import first_half, resume  # noqa: E402
+from incident_center import telemetry  # noqa: E402
+from incident_center.telemetry import read_spans  # noqa: E402
+from incident_center.monitors import run_monitors  # noqa: E402
 from incident_center.gatekeeper import list_catalog, write_lock  # noqa: E402
 from incident_center.mcp_client import CATALOGS, build_toolsets, catalog_servers  # noqa: E402
 from incident_center.handover import as_instructions, find_handover, handover_findings, repeated_reads, write_handover  # noqa: E402
@@ -53,7 +58,7 @@ from incident_center.mitigation import MITIGATION_LIMITS, MITIGATION_READS, acti
 from incident_center.contracts import ContractError, Finding, MitigationResult, check  # noqa: E402
 from incident_center.reviewer import REVIEWER_LIMITS, REVIEWER_TOOLS, build_review_prompt, build_reviewer_agent  # noqa: E402
 from incident_center.actions import intent_key  # noqa: E402
-from incident_center.aggregates import aggregate, as_table, load_runs  # noqa: E402
+from incident_center.aggregates import aggregate, as_table, by_role, load_runs  # noqa: E402
 from incident_center import decision  # noqa: E402
 from incident_center.suite import preflight, resolve_cases, run_suite, summary, unjudged  # noqa: E402
 from incident_center.trace import new_run_id, save_team_trace, save_trace  # noqa: E402
@@ -121,12 +126,14 @@ def run_once(scenario: str, tier: str | None, kind: str = "dev", catalog: str = 
 
     # capture_run_messages keeps the conversation even when the run raises, so a failed run still has a trace
     # and a results line (a failure is exactly when you most need to read what happened).
+    telemetry.begin(run_id)  # step 8.4: this run's spans go to results/spans/<run_id>.jsonl
     start_tick = sim.state.tick
     started = time.perf_counter()
     with capture_run_messages() as messages:
         code, outcome, error, report = _run_agent(model, brief, deps, toolsets)
     latency_s = time.perf_counter() - started  # wall-clock time of the agent run only (not saving or scoring)
 
+    observed = _observe(report, deps.component, deps.tools.trace, sim, messages)
     trace_path = save_trace(messages, run_id, f"{case} on {model}")
     handover = None
     if memory is not None:
@@ -165,6 +172,7 @@ def run_once(scenario: str, tier: str | None, kind: str = "dev", catalog: str = 
         personal_data_masked=deps.personal_data_masked,
         injections=deps.injections,
     )
+    record.update(observed)  # step 8.4: spans file and alerts
     runs_file = append_run(record)
     verdict = {True: "PASS", False: "FAIL", None: "not judged"}[record["passed"]]
     print(f"\n{verdict}" + (f": {record['first_failed_check']}" if record["first_failed_check"] else ""))
@@ -175,6 +183,17 @@ def run_once(scenario: str, tier: str | None, kind: str = "dev", catalog: str = 
     print(f"trace saved: {record['trace']}")
     print(f"run recorded: {runs_file.relative_to(runs_file.parents[1])} (run {record['run_number']}, cost ${record['cost_usd']})")
     return code, record
+
+
+def _observe(report: Any, component: str | None, trace: list, sim: Simulator, messages: list) -> dict[str, Any]:
+    """Step 8.4: close the run's span file and run the monitors on what happened. Before build_record: the case
+    checks there move simulated time forward, and the monitors must see the state the run left."""
+    path = telemetry.end()
+    spans = read_spans(path) if path else []
+    alerts = run_monitors(report=report, component=component, trace=trace, sim=sim, spans=spans, cost_usd=usage_from_messages(messages)["cost_usd"])
+    for item in alerts:
+        print(f"ALERT {item['monitor']}: {item['detail']}")
+    return {"spans": str(path.relative_to(PROJECT_ROOT)) if path else None, "alerts": alerts}
 
 
 def _run_agent(model: str, brief: dict, deps: IncidentDeps, toolsets: list) -> tuple[int, str, str | None, IncidentReport | None]:
@@ -361,6 +380,7 @@ def team_once(
         if role_run.output is not None:
             print(role_run.output.model_dump_json(indent=2))
 
+    telemetry.begin(run_id)
     start_tick = sim.state.tick
     started = time.perf_counter()
     try:
@@ -372,6 +392,7 @@ def team_once(
             result = run_pipeline(deps, brief, models, incident_id, on_role=show)
     except Crash as crash:
         print(f"\nCRASHED at {crash}: not recorded. Checkpoint: {deps.checkpoint.path.relative_to(PROJECT_ROOT)} (last saved: {deps.checkpoint.data['last']})")
+        telemetry.end()
         return 5, None
     latency_s = time.perf_counter() - started
     for call in deps.tools.trace:
@@ -381,6 +402,7 @@ def team_once(
         print(result.report.model_dump_json(indent=2))
 
     messages = result.messages
+    observed = _observe(result.report, deps.component, deps.tools.trace, sim, result.messages)
     trace_path = save_team_trace(result.roles, run_id, f"{case}: {mode} on {model}", result.delegations)
     record = build_record(
         run_id=run_id,
@@ -415,6 +437,7 @@ def team_once(
         "recovered": result.verdict.recovered if result.verdict else None,
         "delegations": result.delegations or None,
     }
+    record.update(observed)  # step 8.4: spans file and alerts
     runs_file = append_run(record)
     verdict = {True: "PASS", False: "FAIL", None: "not judged"}[record["passed"]]
     print(f"\n{verdict}" + (f": {record['first_failed_check']}" if record["first_failed_check"] else ""))
@@ -474,6 +497,7 @@ def resume_case(
         if role_run.output is not None:
             print(role_run.output.model_dump_json(indent=2))
 
+    telemetry.begin(run_id)
     start_tick = sim.state.tick
     started = time.perf_counter()
     result, summary = resume(deps, saved, models, safe, on_role=show)
@@ -481,6 +505,7 @@ def resume_case(
     for call in deps.tools.trace:
         print(f"  {call.time} {call.tool}({call.args}) {'ERROR ' + call.error if call.error else 'ok'}")
     print(f"\nresume: {summary}\nteam report:\n{result.report.model_dump_json(indent=2)}")
+    observed = _observe(result.report, deps.component, deps.tools.trace, sim, result.messages)
     trace_path = save_team_trace(result.roles, run_id, f"{case}: resume ({mode}) after a crash at {crash_at}")
     record = build_record(
         run_id=run_id, kind=kind, configuration=f"resume-{mode}", models=models, instructions="", scenario_file=scenario, sim=sim,
@@ -493,6 +518,7 @@ def resume_case(
     record["checkpoint"] = str(saved.path.relative_to(PROJECT_ROOT))
     # What the resume decided, and the crash it resumed from: the comparison of step 8.6 reads these.
     record["team"] = {**summary, "crash_at": crash_at, "crash_minutes": crash_minutes, "config": config, "mitigation_status": result.mitigation.status if result.mitigation else None, "recovered": result.verdict.recovered if result.verdict else None}
+    record.update(observed)  # step 8.4: spans file and alerts
     runs_file = append_run(record)
     verdict = {True: "PASS", False: "FAIL", None: "not judged"}[record["passed"]]
     print(f"\n{verdict}" + (f": {record['first_failed_check']}" if record["first_failed_check"] else ""))
@@ -618,6 +644,7 @@ def main() -> None:
     agg_parser.add_argument("--step", dest="steps", nargs="+", help="Only these steps (e.g. 5.6 6.1)")
     agg_parser.add_argument("--by-case", action="store_true", help="One row per group x case")
     agg_parser.add_argument("--k", type=int, default=3, help="k for pass^k and pass@k (default 3)")
+    agg_parser.add_argument("--by-role", action="store_true", help="Step 8.4: tokens and cost per agent role, from the runs' OpenTelemetry spans")
     # Step 6.4: the decision rule (decision.py). Same run selection as aggregate.
     decide_parser = commands.add_parser("decide", help="Apply the decision rule: does each group replace the baseline?")
     decide_parser.add_argument("--kind", choices=["experiment", "dev", "all"], default="experiment")
@@ -672,7 +699,7 @@ def main() -> None:
         if not runs:
             print(f"No {args.kind} runs" + (f" for steps {', '.join(args.steps)}" if args.steps else "") + " in results/runs.jsonl.")
             raise SystemExit(1)
-        print(as_table(aggregate(runs, args.k, args.by_case), args.k))
+        print(by_role(runs) if args.by_role else as_table(aggregate(runs, args.k, args.by_case), args.k))
         raise SystemExit(0)
     if args.command == "decide":
         rule = decision.load_rule()

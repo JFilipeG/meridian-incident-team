@@ -167,6 +167,7 @@ def build_specialist(role: str, model: Any) -> Agent[IncidentDeps, Finding]:
     tools, instructions = ROLES[role]
     agent = Agent(
         model,
+        name=role,  # step 8.4: the agent name on its OpenTelemetry spans (gen_ai.agent.name)
         deps_type=IncidentDeps,
         output_type=Finding,
         instructions=instructions,

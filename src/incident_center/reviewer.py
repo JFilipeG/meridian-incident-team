@@ -68,6 +68,7 @@ def build_review_prompt(brief: dict[str, Any], findings: list[Finding], mitigati
 def build_reviewer_agent(model: Any) -> Agent[IncidentDeps, Verdict]:
     agent = Agent(
         model,
+        name="reviewer",  # step 8.4: the agent name on its OpenTelemetry spans (gen_ai.agent.name)
         deps_type=IncidentDeps,
         output_type=Verdict,
         instructions=INSTRUCTIONS,

@@ -166,3 +166,32 @@ def as_table(rows: list[tuple[str, str | None, dict[str, Any]]], k: int = 3) -> 
         ]
         lines.append("| " + " | ".join(cells) + " |")
     return "\n".join(lines)
+
+
+def by_role(runs: Iterable[dict[str, Any]]) -> str:
+    """Step 8.4: tokens and cost per agent role, per group, read from each run's OpenTelemetry spans (the agent name on
+    every model call), not from the run record. A markdown table. Runs without spans (before 8.4) are counted apart."""
+    from incident_center.telemetry import read_spans, usage_by_agent  # the OTel SDK is only needed for this table
+
+    totals: dict[tuple[str, str], dict[str, Any]] = {}
+    runs_with, runs_without = {}, {}
+    for run in runs:
+        group = group_name(run)
+        if not run.get("spans"):
+            runs_without[group] = runs_without.get(group, 0) + 1
+            continue
+        runs_with[group] = runs_with.get(group, 0) + 1
+        for agent, usage in usage_by_agent(read_spans(run["spans"])).items():
+            entry = totals.setdefault((group, agent), {"model_calls": 0, "input_tokens": 0, "output_tokens": 0, "cost_usd": 0.0})
+            for key in ("model_calls", "input_tokens", "output_tokens"):
+                entry[key] += usage[key]
+            entry["cost_usd"] = None if entry["cost_usd"] is None or usage["cost_usd"] is None else entry["cost_usd"] + usage["cost_usd"]
+    lines = ["| Group | Agent | Runs with spans | Model calls | Input tokens | Output tokens | Cost (USD) | Share of the group's cost |", "|---|---|---|---|---|---|---|---|"]
+    for (group, agent), e in sorted(totals.items()):
+        group_cost = sum(v["cost_usd"] or 0 for (g, _), v in totals.items() if g == group)
+        share = "–" if e["cost_usd"] is None or not group_cost else f"{e['cost_usd'] / group_cost:.0%}"
+        cost = "–" if e["cost_usd"] is None else f"{e['cost_usd']:.4f}"
+        lines.append(f"| {group} | {agent} | {runs_with[group]} | {e['model_calls']} | {e['input_tokens']} | {e['output_tokens']} | {cost} | {share} |")
+    if runs_without:
+        lines.append("\nRuns without spans (recorded before step 8.4), not in this table: " + ", ".join(f"{g}: {n}" for g, n in sorted(runs_without.items())))
+    return "\n".join(lines)

@@ -141,7 +141,7 @@ def build_orchestrator(model: Any) -> Agent[TeamState, IncidentReport]:
             "escalations": list(dict.fromkeys([*escalations, *report.escalations])),
         })
 
-    agent = Agent(model, deps_type=TeamState, output_type=finish, instructions=INSTRUCTIONS, retries=2)
+    agent = Agent(model, name="orchestrator", deps_type=TeamState, output_type=finish, instructions=INSTRUCTIONS, retries=2)
 
     @agent.tool(sequential=True, prepare=_until(lambda t: any(t.count(r) < MAX_ASKS for r in ("network", "database"))))
     async def ask_specialist(ctx: RunContext[TeamState], role: Literal["network", "database"], question: str) -> dict[str, Any]:
