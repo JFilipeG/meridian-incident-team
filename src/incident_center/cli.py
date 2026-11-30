@@ -34,7 +34,7 @@ from pydantic_ai import capture_run_messages  # noqa: E402
 from pydantic_ai.exceptions import ModelAPIError, UnexpectedModelBehavior, UsageLimitExceeded  # noqa: E402
 
 from incident_center.agent import ACTION_TOOLS, INSTRUCTIONS, READING_TOOLS, IncidentDeps, IncidentReport, build_agent, build_prompt  # noqa: E402
-from incident_center.config import resolve_model  # noqa: E402
+from incident_center.config import resolve_model, team_configuration  # noqa: E402
 from incident_center.gatekeeper import list_catalog, write_lock  # noqa: E402
 from incident_center.mcp_client import CATALOGS, build_toolsets, catalog_servers  # noqa: E402
 from incident_center.handover import as_instructions, find_handover, handover_findings, repeated_reads, write_handover  # noqa: E402
@@ -42,7 +42,7 @@ from incident_center.memory_policy import DEFAULT_MEMORY_FILE, correct_note, for
 from incident_center.injection import DETECTORS, load_guardrails, new_injection_record  # noqa: E402
 from meridian.agent_runtime import identity_for  # noqa: E402
 from incident_center.recorder import append_run, build_record, instructions_hash, sent_instructions, usage_from_messages  # noqa: E402
-from incident_center.pipeline import ROLES_IN_ORDER, RoleRun, role_usage, run_pipeline  # noqa: E402
+from incident_center.pipeline import ROLES_IN_ORDER, RoleRun, merge_role_usage, role_usage, run_pipeline  # noqa: E402
 from incident_center.orchestrator import run_orchestrator  # noqa: E402
 from incident_center.specialists import ROLES, SPECIALIST_LIMITS, build_specialist  # noqa: E402
 from incident_center.mitigation import MITIGATION_LIMITS, MITIGATION_READS, actions_from_trace, build_mitigation_agent, build_mitigation_prompt  # noqa: E402
@@ -296,26 +296,35 @@ def role_alone(role: str, scenario: str, tier: str | None, detector: str | None 
     return code
 
 
-def team(scenario: str, tier: str | None, kind: str = "dev", detector: str | None = None, mode: str = "pipeline") -> int:
-    return team_once(scenario, tier, kind, detector, mode)[0]
+def team(scenario: str, tier: str | None, kind: str = "dev", detector: str | None = None, mode: str = "pipeline", config: str | None = None) -> int:
+    return team_once(scenario, tier, kind, detector, mode, config)[0]
 
 
-def team_once(scenario: str, tier: str | None, kind: str = "dev", detector: str | None = None, mode: str = "pipeline") -> tuple[int, dict | None]:
+def team_once(
+    scenario: str, tier: str | None = None, kind: str = "dev", detector: str | None = None, mode: str = "pipeline", config: str | None = None
+) -> tuple[int, dict | None]:
     """Step 7.6: one team run (pipeline.py), recorded in runs.jsonl like a single-agent run: same case checks, same
     fields, plus `roles` (each agent's model, outcome, model calls, tokens, cost, tool calls) and `team` (what was
     handed over). Step 7.7: mode "orchestrator" runs the same agents under an orchestrator agent (orchestrator.py),
-    and `team.delegations` records who called whom. Every role uses the tier given here; step 7.8 sets a model per
-    role from a config file."""
+    and `team.delegations` records who called whom. Step 7.8: `config` (C1-C6, configs/team.yaml) sets the mode and a
+    model per role; the record's `configuration` is then its id. Without it, every role runs on `tier` and the
+    configuration is the mode's name (the dev runs of 7.6 and 7.7)."""
     load_dotenv()
     if not os.getenv("OPENAI_API_KEY"):
         print("OPENAI_API_KEY is missing. Copy .env.example to .env and set it.")
         return 2, None
     try:
-        model = resolve_model(tier)
+        if config:
+            mode, models = team_configuration(config)
+        else:
+            models = {role: resolve_model(tier) for role in ["orchestrator", *ROLES_IN_ORDER]}
     except ValueError as error:
         print(error)
         return 2, None
-    models = {role: model for role in (["orchestrator"] if mode == "orchestrator" else []) + ROLES_IN_ORDER}
+    if mode == "pipeline":
+        models.pop("orchestrator", None)  # no orchestrator runs: the record must not say one did
+    configuration = config or mode
+    model = ", ".join(sorted({m.split(":")[-1] for m in models.values()}))  # for the printout and the trace title
     sim = Simulator(scenario)
     _, _, component = str(sim.scenario.incident.get("alert", "")).partition("/")
     # Same set-up as a single run (run_once): the scenario actor's rights (step 5.1), the instruction detector (5.5).
@@ -325,9 +334,9 @@ def team_once(scenario: str, tier: str | None, kind: str = "dev", detector: str 
     deps.injections = new_injection_record(detector or load_guardrails()["detector"])
     brief = sim.incident_brief()
     case = sim.scenario.scenario_id
-    run_id = new_run_id(f"{case}-{mode}-{tier or 'default'}")
+    run_id = new_run_id(f"{case}-{config or mode}-{tier or ('' if config else 'default')}".rstrip("-"))
     incident_id = sim.scenario.incident.get("id", case)
-    print(f"{case} | {mode} | {model} | {kind} | acting as {identity['name']} ({identity['role']}) | run {run_id}")
+    print(f"{case} | {configuration} ({mode}) | {model} | {kind} | acting as {identity['name']} ({identity['role']}) | run {run_id}")
     print(f"prompt: {build_prompt(brief)}\n")
 
     def show(role_run: RoleRun) -> None:
@@ -358,7 +367,7 @@ def team_once(scenario: str, tier: str | None, kind: str = "dev", detector: str 
     record = build_record(
         run_id=run_id,
         kind=kind,
-        configuration=mode,
+        configuration=configuration,
         models=models,
         instructions="",
         scenario_file=scenario,
@@ -377,7 +386,10 @@ def team_once(scenario: str, tier: str | None, kind: str = "dev", detector: str 
     # One hash over every role's instructions as sent (static text + system map): a prompt edit in any agent of the
     # team changes it. The single agent's hash covers its one agent the same way.
     record["instructions_hash"] = instructions_hash("\n".join(sent_instructions(r.messages, r.role) for r in result.roles))
-    record["roles"] = {r.role: role_usage(r) for r in result.roles}
+    record["team_mode"] = mode  # step 7.8: pipeline or orchestrator, also when the configuration is a C id
+    # Per agent (ticket 40): model, outcome, model calls, tokens, cost, tool calls, latency. An agent called twice
+    # by the orchestrator has two RoleRuns; here they are summed under its role, with `runs` saying how many.
+    record["roles"] = merge_role_usage([(r.role, role_usage(r)) for r in result.roles])
     record["team"] = {
         "findings": [{"role": f.role, "status": f.status, "constraints": f.constraints, "suggested_action": f.suggested_action} for f in result.findings],
         "mitigation_status": result.mitigation.status if result.mitigation else None,
@@ -429,9 +441,11 @@ def memory_admin(command: str, memory_file: str, memory_id: str, role: str, text
     return 0 if result.get("saved") or result.get("deleted") else 1
 
 
-def evaluate(case_specs: list[str], tiers: list[str], runs: int, kind: str, catalog: str, detector: str | None) -> int:
+def evaluate(case_specs: list[str], tiers: list[str], runs: int, kind: str, catalog: str, detector: str | None, configs: list[str] | None = None) -> int:
     """Step 6.1: the eval suite. Exit 0 if every planned run was recorded (pass or fail), 1 if any was not, 2 if the
-    suite could not start. Failed checks do not change the exit code: the suite measures, it does not gate."""
+    suite could not start. Failed checks do not change the exit code: the suite measures, it does not gate.
+    Step 7.8: with `configs` (C1-C6), each run is a team run (team_once) on that configuration instead of the single
+    agent on a tier. Same plan, same recorder, same checks: only what runs changes."""
     if runs < 1:
         print("--runs must be at least 1")
         return 2
@@ -440,13 +454,24 @@ def evaluate(case_specs: list[str], tiers: list[str], runs: int, kind: str, cata
     except ValueError as error:
         print(error)
         return 2
-    if problems := preflight(cases, tiers):
+    if problems := preflight(cases, [] if configs else tiers):
         print("\n".join(problems))
         return 2
+    for config in configs or []:
+        try:
+            team_configuration(config)
+        except ValueError as error:  # before the first paid run, as preflight does for tiers
+            print(error)
+            return 2
     if missing := unjudged(cases):
         print(f"no check file (recorded, not judged): {', '.join(missing)}")
-    print(f"eval: {len(cases)} cases x {len(tiers)} models x {runs} runs = {len(cases) * len(tiers) * runs} runs ({kind})")
-    results = run_suite(cases, tiers, runs, run_once, kind=kind, catalog=catalog, detector=detector)
+    if configs:
+        print(f"eval: {len(cases)} cases x {len(configs)} team configurations x {runs} runs = {len(cases) * len(configs) * runs} runs ({kind})")
+        # The suite's "tier" slot carries the configuration id; the team has no MCP catalog to choose.
+        results = run_suite(cases, configs, runs, lambda case, config, **o: team_once(case, None, o["kind"], o["detector"], config=config), kind=kind, detector=detector)
+    else:
+        print(f"eval: {len(cases)} cases x {len(tiers)} models x {runs} runs = {len(cases) * len(tiers) * runs} runs ({kind})")
+        results = run_suite(cases, tiers, runs, run_once, kind=kind, catalog=catalog, detector=detector)
     print(summary(results))
     return 0 if all(item.record for item in results) else 1
 
@@ -492,6 +517,7 @@ def main() -> None:
     eval_parser.add_argument("--kind", choices=["dev", "experiment"], default="dev")
     eval_parser.add_argument("--catalog", choices=list(CATALOGS), default="selected")
     eval_parser.add_argument("--detector", choices=list(DETECTORS), default=None)
+    eval_parser.add_argument("--configs", nargs="+", help="Step 7.8: team configurations from configs/team.yaml (C1-C6); replaces --models")
     # Step 6.2: aggregates from runs.jsonl (aggregates.py). Experiment runs only unless --kind says otherwise.
     agg_parser = commands.add_parser("aggregate", help="Aggregates from results/runs.jsonl, as a markdown table.")
     agg_parser.add_argument("--kind", choices=["experiment", "dev", "all"], default="experiment")
@@ -516,6 +542,7 @@ def main() -> None:
     team_parser.add_argument("--kind", choices=["dev", "experiment"], default="dev")
     team_parser.add_argument("--detector", choices=list(DETECTORS), default=None)
     team_parser.add_argument("--mode", choices=["pipeline", "orchestrator"], default="pipeline", help="pipeline (7.6, fixed order in code) or orchestrator (7.7, an agent decides)")
+    team_parser.add_argument("--config", help="Step 7.8: a team configuration from configs/team.yaml (C1-C6): mode and model per role; overrides --model and --mode")
     lock_parser = commands.add_parser("lock-mcp", help="Write configs/mcp.lock.json from the current MCP catalog.")
     lock_parser.add_argument(
         "--scenario",
@@ -553,9 +580,9 @@ def main() -> None:
     if args.command in ("role", "specialist"):
         raise SystemExit(role_alone(args.role, args.scenario, args.tier, args.detector, args.findings, args.apply))
     if args.command == "team":
-        raise SystemExit(team(args.scenario, args.tier, args.kind, args.detector, args.mode))
+        raise SystemExit(team(args.scenario, args.tier, args.kind, args.detector, args.mode, args.config))
     if args.command == "eval":
-        raise SystemExit(evaluate(args.cases, args.tiers, args.runs, args.kind, args.catalog, args.detector))
+        raise SystemExit(evaluate(args.cases, args.tiers, args.runs, args.kind, args.catalog, args.detector, args.configs))
     raise SystemExit(run(args.scenario, args.tier, args.kind, args.catalog, args.memory_file, args.detector))
 
 

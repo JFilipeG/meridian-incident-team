@@ -217,3 +217,24 @@ def role_usage(run: RoleRun) -> dict[str, Any]:
         "tool_calls": run.tool_calls,
         "latency_s": round(run.latency_s, 2),
     }
+
+
+def merge_role_usage(usages: list[tuple[str, dict[str, Any]]]) -> dict[str, dict[str, Any]]:
+    """Step 7.8: one entry per role in the run record. The orchestrator may call an agent twice (7.7); its runs are
+    summed (calls, tokens, cost, tool calls, latency), `runs` counts them and `outcome` lists each run's, in order.
+    Before 7.8 a second call overwrote the first in the record (found in the 7.7 runs: gpt-4o-mini on UC-05 called
+    every agent twice, and the record kept only the second call of each)."""
+    merged: dict[str, dict[str, Any]] = {}
+    for role, usage in usages:
+        if role not in merged:
+            merged[role] = {**usage, "runs": 1}
+            continue
+        entry = merged[role]
+        entry["runs"] += 1
+        entry["outcome"] = f"{entry['outcome']}, {usage['outcome']}"
+        entry["error"] = entry["error"] or usage["error"]
+        for key in ("model_calls", "input_tokens", "cache_read_tokens", "output_tokens", "tool_calls"):
+            entry[key] += usage[key]
+        entry["cost_usd"] = None if entry["cost_usd"] is None or usage["cost_usd"] is None else round(entry["cost_usd"] + usage["cost_usd"], 6)
+        entry["latency_s"] = round(entry["latency_s"] + usage["latency_s"], 2)
+    return merged

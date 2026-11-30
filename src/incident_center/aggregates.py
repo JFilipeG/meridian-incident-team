@@ -56,6 +56,10 @@ def group_name(run: dict[str, Any]) -> str:
     The step is part of it: repetitions must be of the same code. Without it, a v4 and a v5 run of one case on mini
     counted as two attempts at the same thing (found on the dev runs of 4.5 + 5.6 while building this step).
     """
+    if run.get("team_mode") and run["configuration"] not in ("pipeline", "orchestrator"):
+        # Step 7.8: a named team configuration (configs/team.yaml). Its id stands for its models (five per run would
+        # make an unreadable name); the mode is kept, as the same id could be run as a pipeline.
+        return f"{run['step']} {run['configuration']} {run['team_mode']}{run_settings(run)}"
     models = ", ".join(f"{role}={model.split(':')[-1]}" if len(run["models"]) > 1 else model.split(":")[-1] for role, model in run["models"].items())
     return f"{run['step']} {run['configuration']} {models}{run_settings(run)}"
 
