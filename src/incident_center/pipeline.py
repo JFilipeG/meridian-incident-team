@@ -41,7 +41,7 @@ from incident_center.agent import IncidentDeps, IncidentReport, build_prompt
 from incident_center.contracts import Finding, MitigationResult, Verdict
 from incident_center.recorder import redact, usage_from_messages
 from incident_center.mitigation import MITIGATION_LIMITS, actions_from_trace, build_mitigation_agent, build_mitigation_prompt
-from incident_center.reviewer import build_review_prompt, build_reviewer_agent
+from incident_center.reviewer import REVIEWER_LIMITS, build_review_prompt, build_reviewer_agent
 from incident_center.specialists import SPECIALIST_LIMITS, build_specialist
 
 SPECIALISTS = ["network", "database"]
@@ -185,7 +185,7 @@ def run_pipeline(deps: IncidentDeps, brief: dict[str, Any], models: dict[str, An
 
     # 3. The reviewer checks the real state. Always run, also when mitigation did nothing: "no action needed" is a
     # claim too, and only fresh metrics confirm it.
-    run = run_role("reviewer", models["reviewer"], build_reviewer_agent(models["reviewer"]), build_review_prompt(brief, findings, mitigation), deps, SPECIALIST_LIMITS)
+    run = run_role("reviewer", models["reviewer"], build_reviewer_agent(models["reviewer"]), build_review_prompt(brief, findings, mitigation), deps, REVIEWER_LIMITS)
     if finished(run):
         return stopped(run, findings, mitigation)
     verdict = run.output if run.outcome == "completed" else None

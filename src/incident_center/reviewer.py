@@ -5,7 +5,7 @@ have worked, and its summary is its own account). The reviewer did not act; it r
 whether the incident is over, and what was wrong in the work (a wrong target, a constraint ignored). Course lab:
 gen-ai-course 07-multi-agent lab/team.py (commit 090dde4), the reviewer and Team.review.
 
-Read-only, like the specialists: reading tools only, the same read limit (specialists.py), no MCP.
+Read-only, like the specialists: reading tools only, a read limit (its own, larger: MAX_REVIEW_READS), no MCP.
 
 "Recovered" is decided in code, not by the model: a Verdict with recovered=true is accepted only if the same rule
 as the single agent's "resolved" holds on the simulator's trace (checks.check_resolved, step 1.3): a read_metrics of
@@ -26,11 +26,21 @@ from incident_center.agent import READING_TOOLS, IncidentDeps, build_prompt, des
 from incident_center.checks import HEALTHY_READINGS, check_resolved
 from incident_center.contracts import Finding, MitigationResult, Verdict
 from incident_center.guardrails import guard_tool_result
+from pydantic_ai.usage import UsageLimits
+
 from incident_center.specialists import ids_in_run, reads_left, with_read_limit
 
 # What the reviewer needs to see the state: metrics (the recovery rule), links (a network cause), the alerts (still
 # open?). No logs, changes or runbook: it judges the outcome, it does not investigate again.
 REVIEWER_TOOLS = ["read_metrics", "check_link", "list_alerts"]
+
+# Step 7.6: its own read limit, larger than a specialist's. A specialist reads to answer a question; the reviewer
+# reads to watch a recovery, which takes simulated minutes. Measured in the first team runs (results/steps/7.6.md):
+# after the rollback on UC-05, order-gateway latency falls 2 ms per minute (31 ms -> 19 ms in 6 minutes), so 3
+# healthy readings come about 9 minutes after the action. With the specialists' 8 reads the reviewer ran out one
+# reading short in 3 of 3 runs and rightly said "not recovered" on a fix that worked.
+MAX_REVIEW_READS = 14
+REVIEWER_LIMITS = UsageLimits(request_limit=MAX_REVIEW_READS + 6)
 
 INSTRUCTIONS = f"""\
 You are the reviewer of the Meridian Exchange incident team. You did not act; you check the real state after the
@@ -67,7 +77,7 @@ def build_reviewer_agent(model: Any) -> Agent[IncidentDeps, Verdict]:
     reads = [0]
     for tool in READING_TOOLS:
         if tool.__name__ in REVIEWER_TOOLS:
-            agent.tool(with_read_limit(tool, reads), prepare=reads_left(reads))
+            agent.tool(with_read_limit(tool, reads, MAX_REVIEW_READS, "Verdict"), prepare=reads_left(reads, MAX_REVIEW_READS))
 
     @agent.instructions
     def system_map(ctx: RunContext[IncidentDeps]) -> str:

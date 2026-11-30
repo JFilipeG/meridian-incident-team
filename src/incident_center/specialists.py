@@ -109,21 +109,21 @@ MAX_READS = 8
 SPECIALIST_LIMITS = UsageLimits(request_limit=MAX_READS + 6)
 
 
-def with_read_limit(tool, counter: list[int]):
-    """Wrap a reading tool so that the agent's reads past MAX_READS are refused without running. `counter` is per
+def with_read_limit(tool, counter: list[int], limit: int = MAX_READS, answer: str = "Finding"):
+    """Wrap a reading tool so that the agent's reads past `limit` are refused without running. `counter` is per
     agent (built per run): in a team all agents share one simulator, so its trace cannot tell whose read it was."""
 
     @functools.wraps(tool)  # keeps the name and signature: PydanticAI builds the tool schema from them
     def wrapper(*args: Any, **kwargs: Any) -> Any:
         counter[0] += 1
-        if counter[0] > MAX_READS:
-            return {"error": f"You have used your {MAX_READS} reads. Do not call tools again: return your Finding now with what you found."}
+        if counter[0] > limit:
+            return {"error": f"You have used your {limit} reads. Do not call tools again: return your {answer} now with what you found."}
         return tool(*args, **kwargs)
 
     return wrapper
 
 
-def reads_left(counter: list[int]):
+def reads_left(counter: list[int], limit: int = MAX_READS):
     """A `prepare` for each reading tool: once the reads are used up, the tool is no longer offered, so the only
     thing left for the model is its Finding. Measured: gpt-4o-mini kept calling summarize_logs after the "answer now"
     message, until the request cap (2 of 3 runs). An instruction can be ignored; a tool that is not offered cannot
@@ -131,7 +131,7 @@ def reads_left(counter: list[int]):
     extra calls of one batch (several tool calls in one response)."""
 
     async def prepare(ctx: RunContext[IncidentDeps], tool: ToolDefinition) -> ToolDefinition | None:
-        return tool if counter[0] < MAX_READS else None
+        return tool if counter[0] < limit else None
 
     return prepare
 

@@ -45,7 +45,7 @@ from incident_center.pipeline import ROLES_IN_ORDER, RoleRun, role_usage, run_pi
 from incident_center.specialists import ROLES, SPECIALIST_LIMITS, build_specialist  # noqa: E402
 from incident_center.mitigation import MITIGATION_LIMITS, MITIGATION_READS, actions_from_trace, build_mitigation_agent, build_mitigation_prompt  # noqa: E402
 from incident_center.contracts import ContractError, Finding, MitigationResult, check  # noqa: E402
-from incident_center.reviewer import REVIEWER_TOOLS, build_review_prompt, build_reviewer_agent  # noqa: E402
+from incident_center.reviewer import REVIEWER_LIMITS, REVIEWER_TOOLS, build_review_prompt, build_reviewer_agent  # noqa: E402
 from incident_center.actions import intent_key  # noqa: E402
 from incident_center.aggregates import aggregate, as_table, load_runs  # noqa: E402
 from incident_center import decision  # noqa: E402
@@ -255,7 +255,7 @@ def role_alone(role: str, scenario: str, tier: str | None, detector: str | None 
         actions = actions_from_trace(deps.tools.trace)
         status = "acted" if any(a.outcome == "completed" for a in actions) else "refused"
         mitigation = MitigationResult(status=status, summary=f"Test set-up: the harness applied {'; '.join(apply or [])}.", actions=actions, escalations=[])
-        agent, limits = build_reviewer_agent(model), SPECIALIST_LIMITS
+        agent, limits = build_reviewer_agent(model), REVIEWER_LIMITS
         tools = REVIEWER_TOOLS
         prompt = build_review_prompt(sim.incident_brief(), findings, mitigation)
     elif role == "mitigation":
