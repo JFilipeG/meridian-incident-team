@@ -35,7 +35,7 @@ from typing import Any
 
 from pydantic_ai import Agent, capture_run_messages
 from pydantic_ai.exceptions import ModelAPIError, UnexpectedModelBehavior, UsageLimitExceeded
-from pydantic_ai.messages import ModelMessage
+from pydantic_ai.messages import ModelMessage, ModelResponse
 from pydantic_ai.usage import UsageLimits
 
 from incident_center.agent import IncidentDeps, IncidentReport, build_prompt
@@ -224,6 +224,9 @@ def role_usage(run: RoleRun) -> dict[str, Any]:
     """One role's line in the run record: model, outcome, model calls, tokens, cost, tool calls, latency."""
     return {
         "model": run.model,
+        # Step 9.2: the model(s) that really answered (the provider's names), which differ from `model` when the
+        # gateway fell back to another model.
+        "answered_by": sorted({m.model_name for m in run.messages if isinstance(m, ModelResponse) and m.model_name}),
         "outcome": run.outcome,
         "error": redact(run.error) if run.error else None,  # a service error can quote the key; never stored
         **usage_from_messages(run.messages),
@@ -250,4 +253,5 @@ def merge_role_usage(usages: list[tuple[str, dict[str, Any]]]) -> dict[str, dict
             entry[key] += usage[key]
         entry["cost_usd"] = None if entry["cost_usd"] is None or usage["cost_usd"] is None else round(entry["cost_usd"] + usage["cost_usd"], 6)
         entry["latency_s"] = round(entry["latency_s"] + usage["latency_s"], 2)
+        entry["answered_by"] = sorted(set(entry["answered_by"]) | set(usage["answered_by"]))
     return merged
