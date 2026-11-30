@@ -93,3 +93,17 @@ def save_trace(messages: list[ModelMessage], run_id: str, title: str) -> Path:
     path = TRACES_DIR / f"{run_id}.json"
     path.write_bytes(ModelMessagesTypeAdapter.dump_json(messages, indent=2))
     return path
+
+
+def save_team_trace(roles: list[Any], run_id: str, title: str) -> Path:
+    """Step 7.6: a team run's trace. The readable file has one section per agent, in the order they ran, so it is
+    clear whose step is whose (one agent's "Step 1" is not another's). The .json keeps every message, in run order.
+    `roles` are pipeline.RoleRun (role, model, outcome, messages)."""
+    TRACES_DIR.mkdir(parents=True, exist_ok=True)
+    sections = [f"# {title}", ""]
+    for role in roles:
+        sections.append(render_trace(role.messages, f"{role.role} ({role.model}): {role.outcome}").replace("# ", "## ", 1).replace("\n## Step", "\n### Step"))
+    (TRACES_DIR / f"{run_id}.md").write_text("\n".join(sections), encoding="utf-8")
+    path = TRACES_DIR / f"{run_id}.json"
+    path.write_bytes(ModelMessagesTypeAdapter.dump_json([m for role in roles for m in role.messages], indent=2))
+    return path

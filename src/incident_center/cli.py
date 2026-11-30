@@ -50,7 +50,7 @@ from incident_center.actions import intent_key  # noqa: E402
 from incident_center.aggregates import aggregate, as_table, load_runs  # noqa: E402
 from incident_center import decision  # noqa: E402
 from incident_center.suite import preflight, resolve_cases, run_suite, summary, unjudged  # noqa: E402
-from incident_center.trace import new_run_id, save_trace  # noqa: E402
+from incident_center.trace import new_run_id, save_team_trace, save_trace  # noqa: E402
 from meridian.simulator import Simulator  # noqa: E402
 from meridian.tools import MeridianTools  # noqa: E402
 
@@ -345,7 +345,7 @@ def team_once(scenario: str, tier: str | None, kind: str = "dev", detector: str 
         print(result.report.model_dump_json(indent=2))
 
     messages = result.messages
-    trace_path = save_trace(messages, run_id, f"{case}: pipeline on {model}")
+    trace_path = save_team_trace(result.roles, run_id, f"{case}: pipeline on {model}")
     record = build_record(
         run_id=run_id,
         kind=kind,

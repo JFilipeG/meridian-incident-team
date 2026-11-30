@@ -2,7 +2,7 @@
 
 **Type:** Task
 **Project:** Meridian final project · Class 7: multi-agent orchestration
-**Status:** To do
+**Status:** Done
 **Depends on:** 37-step-7.5-reviewer-agent.md
 **Class points:** Fixed flow
 
@@ -10,12 +10,12 @@
 Code calls network and database, then mitigation, then reviewer.
 
 **Acceptance Criteria**
-- [ ] UC-30 runs end to end and the run record shows each agent's tokens and calls
+- [x] UC-30 runs end to end and the run record shows each agent's tokens and calls
 
 **Definition of done**
-- [ ] Code comments explain the why and name the class each idea comes from
-- [ ] Changes reviewed with the pr-review skill against this ticket, before committing
-- [ ] Entry added to the learning log (`Curso/LEARNING_LOG.md`, outside the repo)
-- [ ] Committed as "Step 7.6: ..."
+- [x] Code comments explain the why and name the class each idea comes from
+- [x] Changes reviewed with the pr-review skill against this ticket, before committing
+- [x] Entry added to the learning log (`Curso/LEARNING_LOG.md`, outside the repo)
+- [x] Committed as "Step 7.6: ..."
 
 **Labels:** class-7, orchestration
