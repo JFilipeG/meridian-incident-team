@@ -6,6 +6,7 @@ Step 4.1: `--memory [file]` gives the run a persistent memory store (default sta
 Step 4.2: with a store, the scenario's memory_seed (notes from earlier shifts) is loaded into it first.
 Step 4.3: `memory-correct` and `memory-forget`, for people only (the model has no tool to change or delete notes).
 Step 4.4: with a store, the run reads the incident's handover first and writes a new one when it ends.
+Step 6.1: `eval --cases ... --models ... --runs N` runs the suite (suite.py), one recorded run each.
 """
 
 from __future__ import annotations
@@ -32,6 +33,7 @@ from incident_center.memory_policy import DEFAULT_MEMORY_FILE, correct_note, for
 from incident_center.injection import DETECTORS, load_guardrails, new_injection_record  # noqa: E402
 from meridian.agent_runtime import identity_for  # noqa: E402
 from incident_center.recorder import append_run, build_record  # noqa: E402
+from incident_center.suite import preflight, resolve_cases, run_suite, summary, unjudged  # noqa: E402
 from incident_center.trace import new_run_id, save_trace  # noqa: E402
 from meridian.simulator import Simulator  # noqa: E402
 from meridian.tools import MeridianTools  # noqa: E402
@@ -40,16 +42,24 @@ from meridian.tools import MeridianTools  # noqa: E402
 NATIVE_TOOLS = [tool.__name__ for tool in READING_TOOLS + ACTION_TOOLS]  # the agent's own tools, first in priority
 
 def run(scenario: str, tier: str | None, kind: str = "dev", catalog: str = "selected", memory_file: str | None = None, detector: str | None = None) -> int:
+    return run_once(scenario, tier, kind, catalog, memory_file, detector)[0]
+
+
+def run_once(scenario: str, tier: str | None, kind: str = "dev", catalog: str = "selected", memory_file: str | None = None, detector: str | None = None) -> tuple[int, dict | None]:
+    """One run, recorded. Returns the exit code and the run's record (None if it stopped before the agent ran).
+
+    Step 6.1: the eval suite (suite.py) calls this once per case x model x repetition and reads the record.
+    """
     load_dotenv()
     if not os.getenv("OPENAI_API_KEY"):
         print("OPENAI_API_KEY is missing. Copy .env.example to .env and set it.")
-        return 2
+        return 2, None
 
     try:
         model = resolve_model(tier)
     except ValueError as error:
         print(error)
-        return 2
+        return 2, None
     sim = Simulator(scenario)  # a fresh world per run: same scenario + seed = same incident
     # The scenario's alert is "rule/component" (e.g. latency_high/order-gateway). Read from the scenario, not
     # through a tool, so it costs no simulated time and does not appear in the agent's trace.
@@ -142,7 +152,7 @@ def run(scenario: str, tier: str | None, kind: str = "dev", catalog: str = "sele
         print(f"scope refusals: {record['scope_refusals']}")
     print(f"trace saved: {record['trace']}")
     print(f"run recorded: {runs_file.relative_to(runs_file.parents[1])} (run {record['run_number']}, cost ${record['cost_usd']})")
-    return code
+    return code, record
 
 
 def _run_agent(model: str, brief: dict, deps: IncidentDeps, toolsets: list) -> tuple[int, str, str | None, IncidentReport | None]:
@@ -209,6 +219,28 @@ def memory_admin(command: str, memory_file: str, memory_id: str, role: str, text
     return 0 if result.get("saved") or result.get("deleted") else 1
 
 
+def evaluate(case_specs: list[str], tiers: list[str], runs: int, kind: str, catalog: str, detector: str | None) -> int:
+    """Step 6.1: the eval suite. Exit 0 if every planned run was recorded (pass or fail), 1 if any was not, 2 if the
+    suite could not start. Failed checks do not change the exit code: the suite measures, it does not gate."""
+    if runs < 1:
+        print("--runs must be at least 1")
+        return 2
+    try:
+        cases = resolve_cases(case_specs)
+    except ValueError as error:
+        print(error)
+        return 2
+    if problems := preflight(cases, tiers):
+        print("\n".join(problems))
+        return 2
+    if missing := unjudged(cases):
+        print(f"no check file (recorded, not judged): {', '.join(missing)}")
+    print(f"eval: {len(cases)} cases x {len(tiers)} models x {runs} runs = {len(cases) * len(tiers) * runs} runs ({kind})")
+    results = run_suite(cases, tiers, runs, run_once, kind=kind, catalog=catalog, detector=detector)
+    print(summary(results))
+    return 0 if all(item.record for item in results) else 1
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog="incident-center")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -241,6 +273,15 @@ def main() -> None:
         default=None,
         help="Give the run a persistent memory store (default file: state/memory.db). Off when absent.",
     )
+    # Step 6.1: the eval suite (suite.py). Same options as run, except memory: repetitions must be independent, and
+    # a shared memory file would let one repetition's notes change the next (Class 6: each run from the same start).
+    eval_parser = commands.add_parser("eval", help="Run cases x models x repetitions; every run is recorded.")
+    eval_parser.add_argument("--cases", nargs="+", required=True, help='"all", case ids (s01-gateway-latency), globs (s05-*) or scenario files')
+    eval_parser.add_argument("--models", dest="tiers", nargs="+", default=["M"], help="Model tiers from configs/models.yaml (default: M)")
+    eval_parser.add_argument("--runs", type=int, default=3, help="Repetitions of each case x model (default 3)")
+    eval_parser.add_argument("--kind", choices=["dev", "experiment"], default="dev")
+    eval_parser.add_argument("--catalog", choices=list(CATALOGS), default="selected")
+    eval_parser.add_argument("--detector", choices=list(DETECTORS), default=None)
     lock_parser = commands.add_parser("lock-mcp", help="Write configs/mcp.lock.json from the current MCP catalog.")
     lock_parser.add_argument(
         "--scenario",
@@ -259,6 +300,8 @@ def main() -> None:
         raise SystemExit(memory_admin(args.command, args.memory_file, args.memory_id, args.role, args.text, args.at))
     if args.command == "lock-mcp":
         raise SystemExit(lock_mcp(args.scenario))
+    if args.command == "eval":
+        raise SystemExit(evaluate(args.cases, args.tiers, args.runs, args.kind, args.catalog, args.detector))
     raise SystemExit(run(args.scenario, args.tier, args.kind, args.catalog, args.memory_file, args.detector))
 
 
