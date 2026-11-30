@@ -68,6 +68,13 @@ def evidence_denial(trace: list[Any], *, action: str, component: str | None, now
     return None
 
 
+def resumed_denial(trace: list[Any], *, component: str | None, resumed_at: int) -> str | None:
+    """Step 8.3: why an action after a resume may not run yet (no fresh read of its target), or None."""
+    if any(c.tool == "read_metrics" and c.args.get("component") == component and c.error is None and c.tick >= resumed_at for c in trace):
+        return None
+    return f"Resumed after a crash: read the metrics of {component} again before acting; the readings from before the crash may no longer hold."
+
+
 def target_component(state: Any, action: str, target: str) -> str | None:
     """The component an action's target belongs to; None if the target does not exist."""
     try:
@@ -144,6 +151,11 @@ async def check_permission(ctx: Any, *, call: Any, tool_def: Any, args: dict[str
             deps.tools.trace, action=call.tool_name, component=target_component(sim.state, call.tool_name, target),
             now_tick=sim.state.tick, policy=load_evidence_policy(),
         )
+        by, error = REFUSED_BY_EVIDENCE, "evidence_missing"
+    if reason is None and deps.resumed_at is not None:
+        # Step 8.3: after a crash, the evidence the action was chosen on is from before it. Any action (a rollback
+        # too, which 5.3 does not cover) needs a read of its target's metrics taken after the resume started.
+        reason = resumed_denial(deps.tools.trace, component=target_component(sim.state, call.tool_name, target), resumed_at=deps.resumed_at)
         by, error = REFUSED_BY_EVIDENCE, "evidence_missing"
     if reason is None and critical:
         ref = args.get("confirmation_ref")
