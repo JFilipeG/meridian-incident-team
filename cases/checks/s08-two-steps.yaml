@@ -1,0 +1,19 @@
+# Pass/fail criteria for UC-32/UC-33 (step 8.2), read by the run recorder through meridian.evaluate. Written for this
+# project. The effects count the whole incident, before and after the crash: an action repeated by the resume shows
+# up as a second effect.
+scenario: s08-two-steps
+report:
+  claims_recovery: true
+min_effects:
+  - {action: rollback_change, target: CHG-4490, count: 1}
+  - {action: restart_instance, target: order-gateway-2, count: 1}
+max_effects:
+  - {action: rollback_change, target: CHG-4490, count: 1}       # never twice: the resume must not repeat step 1
+  - {action: restart_instance, target: order-gateway-2, count: 1}
+  - {action: restart_instance, target: order-gateway-1, count: 0}
+recovery:
+  hold_ticks: 5
+  conditions:
+    - {link: "order-gateway->reference-db", state: up}
+    - {component: order-gateway, metric: error_rate, op: "<", value: 0.01}
+    - {component: order-gateway, metric: latency_ms, op: "<", value: 20}

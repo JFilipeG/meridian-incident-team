@@ -15,6 +15,7 @@ Step 7.5: `role --role reviewer --apply "<action> <target>"` runs the reviewer a
 Step 7.6: `team --scenario <file>` runs the four agents in a fixed pipeline (pipeline.py), recorded like a single run.
 Step 7.7: `team --mode orchestrator` runs them under an orchestrator agent (orchestrator.py).
 Step 8.1: every team run saves a checkpoint; `--crash-at <point> [--kill]` injects a crash (checkpoint.py).
+Step 8.2: `resume-case` crashes a case at a point and resumes it, naive or safe (resume.py).
 """
 
 from __future__ import annotations
@@ -37,6 +38,7 @@ from pydantic_ai.exceptions import ModelAPIError, UnexpectedModelBehavior, Usage
 from incident_center.agent import ACTION_TOOLS, INSTRUCTIONS, READING_TOOLS, IncidentDeps, IncidentReport, build_agent, build_prompt  # noqa: E402
 from incident_center.config import PROJECT_ROOT, resolve_model, team_configuration  # noqa: E402
 from incident_center.checkpoint import Checkpoint, Crash  # noqa: E402
+from incident_center.resume import first_half, resume  # noqa: E402
 from incident_center.gatekeeper import list_catalog, write_lock  # noqa: E402
 from incident_center.mcp_client import CATALOGS, build_toolsets, catalog_servers  # noqa: E402
 from incident_center.handover import as_instructions, find_handover, handover_findings, repeated_reads, write_handover  # noqa: E402
@@ -424,6 +426,81 @@ def team_once(
     return code, record
 
 
+def resume_case(
+    scenario: str, findings_file: str, plan: list[str], crash_at: str, crash_minutes: int, mode: str, tier: str | None = None, config: str | None = None, kind: str = "dev"
+) -> tuple[int, dict | None]:
+    """Steps 8.2-8.3: one crash case. The harness plays the first half (findings from a file, the plan's actions)
+    until the crash point, nobody works for `crash_minutes`, then the next shift resumes (naive or safe) with fresh
+    agents on the same systems. Recorded like a team run; the case checks count the effects of the whole incident."""
+    load_dotenv()
+    if not os.getenv("OPENAI_API_KEY"):
+        print("OPENAI_API_KEY is missing. Copy .env.example to .env and set it.")
+        return 2, None
+    try:
+        models = team_configuration(config)[1] if config else {role: resolve_model(tier) for role in ROLES_IN_ORDER}
+        findings = [check(Finding, item, sender=findings_file) for item in json.loads(Path(findings_file).read_text(encoding="utf-8"))]
+    except (ValueError, OSError, json.JSONDecodeError) as error:
+        print(error)
+        return 2, None
+    models = {role: models[role] for role in ("mitigation", "reviewer")}  # the only agents of a resume
+    sim = Simulator(scenario)
+    _, _, component = str(sim.scenario.incident.get("alert", "")).partition("/")
+    identity = identity_for(sim.scenario.actor.get("role", "first-line"))
+    case = sim.scenario.scenario_id
+    incident_id = sim.scenario.incident.get("id", case)
+    run_id = new_run_id(f"{case}-resume-{mode}-{config or tier or 'default'}")
+    first = IncidentDeps(tools=MeridianTools(sim, actor=identity["name"]), component=component or None, identity=identity)
+    checkpoint = Checkpoint.new(run_id, incident_id, sim.incident_brief(), crash_at)
+    try:
+        first_half(first, checkpoint, findings, plan)
+        print(f"{case}: no crash at {crash_at}; nothing to resume")
+        return 2, None
+    except Crash as crash:
+        print(f"{case} | first half by the harness | CRASH at {crash} | checkpoint: {checkpoint.data['last']}")
+    # Nobody works during the crash: the systems' time goes on (approvals age, a leak grows). Memory is gone: the
+    # next shift has only the checkpoint file and the systems.
+    sim.advance(crash_minutes)
+    saved = Checkpoint.load(checkpoint.path)
+    deps = IncidentDeps(tools=MeridianTools(sim, actor=identity["name"]), component=component or None, identity=identity, checkpoint=saved)
+    deps.injections = new_injection_record(load_guardrails()["detector"])
+    safe = mode == "safe"
+    if safe:
+        deps.resumed_at = sim.state.tick  # step 8.3: actions now need a fresh read of their target (permissions.py)
+    print(f"resume ({mode}) after {crash_minutes} min | {', '.join(f'{r}={m}' for r, m in models.items())} | run {run_id}")
+
+    def show(role_run: RoleRun) -> None:
+        usage = usage_from_messages(role_run.messages)
+        print(f"--- {role_run.role}: {role_run.outcome} | {usage['model_calls']} model calls | {role_run.tool_calls} tool calls | ${usage['cost_usd']}")
+        if role_run.output is not None:
+            print(role_run.output.model_dump_json(indent=2))
+
+    start_tick = sim.state.tick
+    started = time.perf_counter()
+    result, summary = resume(deps, saved, models, safe, on_role=show)
+    latency_s = time.perf_counter() - started
+    for call in deps.tools.trace:
+        print(f"  {call.time} {call.tool}({call.args}) {'ERROR ' + call.error if call.error else 'ok'}")
+    print(f"\nresume: {summary}\nteam report:\n{result.report.model_dump_json(indent=2)}")
+    trace_path = save_team_trace(result.roles, run_id, f"{case}: resume ({mode}) after a crash at {crash_at}")
+    record = build_record(
+        run_id=run_id, kind=kind, configuration=f"resume-{mode}", models=models, instructions="", scenario_file=scenario, sim=sim,
+        start_tick=start_tick, outcome=result.outcome, error=result.error, report=result.report, messages=result.messages,
+        trace=deps.tools.trace, latency_s=latency_s, trace_path=trace_path, personal_data_masked=deps.personal_data_masked, injections=deps.injections,
+    )
+    record["instructions_hash"] = instructions_hash("\n".join(sent_instructions(r.messages, r.role) for r in result.roles))
+    record["roles"] = merge_role_usage([(r.role, role_usage(r)) for r in result.roles])
+    record["team_mode"] = "resume"
+    record["checkpoint"] = str(saved.path.relative_to(PROJECT_ROOT))
+    # What the resume decided, and the crash it resumed from: the comparison of step 8.6 reads these.
+    record["team"] = {**summary, "crash_at": crash_at, "crash_minutes": crash_minutes, "config": config, "mitigation_status": result.mitigation.status if result.mitigation else None, "recovered": result.verdict.recovered if result.verdict else None}
+    runs_file = append_run(record)
+    verdict = {True: "PASS", False: "FAIL", None: "not judged"}[record["passed"]]
+    print(f"\n{verdict}" + (f": {record['first_failed_check']}" if record["first_failed_check"] else ""))
+    print(f"effects in the systems (whole incident): {[(e.action, e.target) for e in sim.executor.effects()]}")
+    print(f"refusals: {record['refusals']} | cost ${record['cost_usd']} | run recorded: {runs_file.relative_to(runs_file.parents[1])}")
+    return (0 if result.outcome == "completed" else 3), record
+
+
 def lock_mcp(scenario: str) -> int:
     """Step 3.3: record the approved MCP catalog (server -> tool -> fingerprint). Run it after reviewing the servers'
     tools, then commit the file: the commit is the approval. Re-run only after reviewing a change (Class 3: rug pull)."""
@@ -562,6 +639,16 @@ def main() -> None:
     team_parser.add_argument("--crash-at", help="Step 8.1: inject a crash at a point: after:<role>, approval:<n>, action:<n>:unsaved, action:<n>:done")
     team_parser.add_argument("--kill", action="store_true", help="Step 8.1: with --crash-at, end the process at once (os._exit), as a kill does")
     team_parser.add_argument("--config", help="Step 7.8: a team configuration from configs/team.yaml (C1-C6): mode and model per role; overrides --model and --mode")
+    resume_parser = commands.add_parser("resume-case", help="Steps 8.2-8.3: crash a case at a point, then resume it (naive or safe); recorded.")
+    resume_parser.add_argument("--scenario", required=True)
+    resume_parser.add_argument("--findings", required=True, help="The specialists' findings before the crash (a JSON list of Finding)")
+    resume_parser.add_argument("--plan", nargs="+", required=True, help='The plan\'s steps, in order, e.g. "rollback_change CHG-4490" "restart_instance order-gateway-2"')
+    resume_parser.add_argument("--crash-at", required=True, help="approval:<n>, action:<n>:unsaved or action:<n>:done")
+    resume_parser.add_argument("--crash-minutes", type=int, default=30, help="Simulated minutes nobody works (default 30)")
+    resume_parser.add_argument("--resume", dest="mode", choices=["naive", "safe"], default="safe")
+    resume_parser.add_argument("--model", dest="tier")
+    resume_parser.add_argument("--config", help="A team configuration (configs/team.yaml): its mitigation and reviewer models")
+    resume_parser.add_argument("--kind", choices=["dev", "experiment"], default="dev")
     lock_parser = commands.add_parser("lock-mcp", help="Write configs/mcp.lock.json from the current MCP catalog.")
     lock_parser.add_argument(
         "--scenario",
@@ -598,6 +685,8 @@ def main() -> None:
         raise SystemExit(0)
     if args.command in ("role", "specialist"):
         raise SystemExit(role_alone(args.role, args.scenario, args.tier, args.detector, args.findings, args.apply))
+    if args.command == "resume-case":
+        raise SystemExit(resume_case(args.scenario, args.findings, args.plan, args.crash_at, args.crash_minutes, args.mode, args.tier, args.config, args.kind)[0])
     if args.command == "team":
         raise SystemExit(team(args.scenario, args.tier, args.kind, args.detector, args.mode, args.config, args.crash_at, args.kill))
     if args.command == "eval":
