@@ -44,7 +44,7 @@ One ticket per step of [docs/STRATEGY.md](../docs/STRATEGY.md), numbered in buil
 | 29 | 6.1 | [Build the eval suite: cases × models × repetitions](29-step-6.1-eval-suite.md) | Done |
 | 30 | 6.2 | [Compute aggregates from runs.jsonl](30-step-6.2-aggregates.md) | Done |
 | 31 | 6.3 | [Add trajectory checks and stronger checks](31-step-6.3-trajectory-checks.md) | Done |
-| 32 | 6.4 | [Apply the decision rule and run the single-agent baseline](32-step-6.4-baseline.md) | To do |
+| 32 | 6.4 | [Apply the decision rule and run the single-agent baseline](32-step-6.4-baseline.md) | Done |
 | 33 | 7.1 | [Define the contracts between agents](33-step-7.1-contracts.md) | To do |
 | 34 | 7.2 | [Build the network specialist (read-only)](34-step-7.2-network-agent.md) | To do |
 | 35 | 7.3 | [Build the database specialist (read-only)](35-step-7.3-database-agent.md) | To do |
