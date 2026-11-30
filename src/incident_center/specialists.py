@@ -22,6 +22,7 @@ from typing import Any
 
 from pydantic_ai import Agent, ModelRetry, RunContext
 from pydantic_ai.capabilities import Hooks
+from pydantic_ai.tools import ToolDefinition
 from pydantic_ai.usage import UsageLimits
 
 from incident_center.agent import READING_TOOLS, IncidentDeps, describe_system
@@ -73,6 +74,19 @@ def with_read_limit(tool, counter: list[int]):
     return wrapper
 
 
+def reads_left(counter: list[int]):
+    """A `prepare` for each reading tool: once the reads are used up, the tool is no longer offered, so the only
+    thing left for the model is its Finding. Measured: gpt-4o-mini kept calling summarize_logs after the "answer now"
+    message, until the request cap (2 of 3 runs). An instruction can be ignored; a tool that is not offered cannot
+    be called (class 1, the harness enforces what the prompt asks). The message in with_read_limit stays for the
+    extra calls of one batch (several tool calls in one response)."""
+
+    async def prepare(ctx: RunContext[IncidentDeps], tool: ToolDefinition) -> ToolDefinition | None:
+        return tool if counter[0] < MAX_READS else None
+
+    return prepare
+
+
 def _tool(name: str):
     return next(tool for tool in READING_TOOLS if tool.__name__ == name)
 
@@ -111,7 +125,7 @@ def build_network_agent(model: str) -> Agent[IncidentDeps, Finding]:
     )
     reads = [0]
     for name in NETWORK_TOOLS:
-        agent.tool(with_read_limit(_tool(name), reads))
+        agent.tool(with_read_limit(_tool(name), reads), prepare=reads_left(reads))
 
     @agent.instructions
     def system_map(ctx: RunContext[IncidentDeps]) -> str:
