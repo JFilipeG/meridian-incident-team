@@ -46,7 +46,7 @@ One ticket per step of [docs/STRATEGY.md](../docs/STRATEGY.md), numbered in buil
 | 31 | 6.3 | [Add trajectory checks and stronger checks](31-step-6.3-trajectory-checks.md) | Done |
 | 32 | 6.4 | [Apply the decision rule and run the single-agent baseline](32-step-6.4-baseline.md) | Done |
 | 33 | 7.1 | [Define the contracts between agents](33-step-7.1-contracts.md) | Done |
-| 34 | 7.2 | [Build the network specialist (read-only)](34-step-7.2-network-agent.md) | To do |
+| 34 | 7.2 | [Build the network specialist (read-only)](34-step-7.2-network-agent.md) | Done |
 | 35 | 7.3 | [Build the database specialist (read-only)](35-step-7.3-database-agent.md) | To do |
 | 36 | 7.4 | [Build the mitigation agent, the only one that acts](36-step-7.4-mitigation-agent.md) | To do |
 | 37 | 7.5 | [Build the reviewer that checks the real state](37-step-7.5-reviewer-agent.md) | To do |
