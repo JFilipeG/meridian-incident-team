@@ -2,7 +2,7 @@
 
 **Type:** Task
 **Project:** Meridian final project · Class 8: agents in production
-**Status:** To do
+**Status:** Done
 **Depends on:** 44-step-8.3-recheck-approvals.md
 **Class points:** Failures that only traces show; logs vs metrics vs traces; personal data in spans
 
@@ -17,16 +17,16 @@ Monitors:
 - cost per incident over the limit.
 
 **Acceptance Criteria**
-- [ ] Each run writes its spans, with agent, model and tokens per span, and no prompt text
-- [ ] A run that repeats the same tool call with no progress is flagged
-- [ ] A resolved claim with unhealthy metrics is flagged
-- [ ] No monitor fires on a passing run of UC-01
-- [ ] The aggregates can show tokens and cost per agent role, from the spans
+- [x] Each run writes its spans, with agent, model and tokens per span, and no prompt text
+- [x] A run that repeats the same tool call with no progress is flagged
+- [x] A resolved claim with unhealthy metrics is flagged
+- [x] No monitor fires on a passing run of UC-01
+- [x] The aggregates can show tokens and cost per agent role, from the spans
 
 **Definition of done**
-- [ ] Code comments explain the why and name the class each idea comes from
-- [ ] Changes reviewed with the pr-review skill against this ticket, before committing
-- [ ] Entry added to the learning log (`Curso/LEARNING_LOG.md`, outside the repo)
-- [ ] Committed as "Step 8.4: ..."
+- [x] Code comments explain the why and name the class each idea comes from
+- [x] Changes reviewed with the pr-review skill against this ticket, before committing
+- [x] Entry added to the learning log (`Curso/LEARNING_LOG.md`, outside the repo)
+- [x] Committed as "Step 8.4: ..."
 
 **Labels:** class-8, observability
