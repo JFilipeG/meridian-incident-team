@@ -93,19 +93,19 @@ Cases that need an action must require it.
 ## Class 8: agents in production
 | Step | Build | Class points |
 |---|---|---|
-| 8.1 | A checkpoint after each step of the incident | Shared state: what must be saved |
+| 8.1 | A checkpoint after each step of the incident; the intent and its key saved before each action | Shared state: what must be saved; the failure window |
 | 8.2 | Resume from the systems' action history, reusing idempotency keys | The truth after a crash is in the systems |
-| 8.3 | Re-check approvals on resume | Time passes during a crash |
-| 8.4 | OpenTelemetry traces, and monitors for loops, cost and "resolved but not recovered" | Failures that only traces show |
+| 8.3 | Re-check approvals (lifetime in our code: meridian approvals never expire) and the target's metrics on resume | Time passes during a crash |
+| 8.4 | OpenTelemetry spans to a local file (no prompt text), and monitors for loops, cost and "resolved but not recovered" | Failures that only traces show |
 | 8.5 | Optional: an A2A call to the settlement team's agent | Another team's agent |
 | 8.6 | Run UC-32 to UC-34 plus the earlier cases. **Tag v8.** | Naive vs safe resume |
 
 ## Class 9: LLM gateway
 | Step | Build | Class points |
 |---|---|---|
-| 9.1 | A gateway in front of every model call; routing per role | Routing: no model, small or large |
-| 9.2 | Fallback when a model fails | Plan B |
-| 9.3 | A cost budget per incident | Budgets |
+| 9.1 | A gateway in front of every model call; routing per role; no response cache | Routing: no model, small or large; cache only while the answer is true |
+| 9.2 | Fallback per role (`FallbackModel`); the acting role escalates instead; record the model that answered | Plan B; when plan B breaks a rule |
+| 9.3 | A cost budget per incident; wait and retry on 429 | Budgets; admit |
 | 9.4 | Choose the best configuration (C7) from the saved results. **Tag v9.** | — |
 
 ## Final

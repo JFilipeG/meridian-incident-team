@@ -4,13 +4,14 @@
 **Project:** Meridian final project · Class 9: LLM gateway
 **Status:** To do
 **Depends on:** 49-step-9.2-fallback.md
-**Class points:** Budgets
+**Class points:** Budgets; admit: accept, wait or refuse
 
 **Description**
-Stop or escalate when an incident's cost passes its budget.
+The gateway admits each model call only while the incident is under its cost budget (config). Over budget, the run stops and escalates. A rate-limit error (429) waits and retries the same call instead of failing the run.
 
 **Acceptance Criteria**
 - [ ] Given a low budget, the run stops with a clear budget reason in the record
+- [ ] Given a simulated 429, the call is retried after a wait and the run continues
 
 **Definition of done**
 - [ ] Code comments explain the why and name the class each idea comes from

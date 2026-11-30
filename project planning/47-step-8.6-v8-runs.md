@@ -3,7 +3,7 @@
 **Type:** Task
 **Project:** Meridian final project · Class 8: agents in production
 **Status:** To do
-**Depends on:** 46-step-8.5-a2a-settlement.md
+**Depends on:** 45-step-8.4-otel-monitors.md (46, optional, if done)
 **Class points:** Naive vs safe resume
 
 **Description**

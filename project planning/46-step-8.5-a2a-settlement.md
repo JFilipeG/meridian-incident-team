@@ -2,15 +2,17 @@
 
 **Type:** Task
 **Project:** Meridian final project · Class 8: agents in production
-**Status:** To do
+**Status:** To do (optional, P3: skip if time is short)
 **Depends on:** 45-step-8.4-otel-monitors.md
-**Class points:** Another team's agent
+**Class points:** Another team's agent; task lifecycle
 
 **Description**
-Delegate a settlement question to a remote agent with an idempotent A2A call.
+UC-35: ask an in-process settlement agent (A2A v1.0 shapes, no network) to resend confirmations: read its Agent Card, send once with an idempotency key, answer `INPUT_REQUIRED` in the same task, poll with `GetTask` while `WORKING`, check the receipt.
 
 **Acceptance Criteria**
-- [ ] The call is retried with the same task id and returns one result
+- [ ] One task is created; a long task is followed with `GetTask`, never by sending the request again
+- [ ] A request for more input is answered with the same task id
+- [ ] The receipt is checked before the result is reported
 
 **Definition of done**
 - [ ] Code comments explain the why and name the class each idea comes from
