@@ -17,7 +17,7 @@ Which agents need the strongest model, and which can run on a smaller one withou
 |---|---|---|
 | L (large) | `gpt-4.1` | strongest, most expensive |
 | M (mini) | `gpt-4.1-mini` | course default |
-| S (small) | `gpt-4.1-nano` | cheapest, fastest |
+| S (small) | `gpt-4o-mini` | cheapest; replaced `gpt-4.1-nano` (deprecated) after step 6.1 |
 
 Models are set in config files, never in code, so other models can be added later without touching the agents.
 Prices come from `genai-prices` (already installed with pydantic-ai); the model and price version are recorded in each run.
