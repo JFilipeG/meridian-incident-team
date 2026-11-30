@@ -55,8 +55,8 @@ One ticket per step of [docs/STRATEGY.md](../docs/STRATEGY.md), numbered in buil
 | 40 | 7.8 | [Set a model per role from config and record metrics per role](40-step-7.8-model-per-role.md) | Done |
 | 41 | 7.9 | [Run C1–C6 on the cases and tag v7](41-step-7.9-experiment-runs.md) | Done |
 | 42 | 8.1 | [Save a checkpoint after each incident step](42-step-8.1-checkpoint.md) | Done |
-| 43 | 8.2 | [Resume from the systems' action history](43-step-8.2-resume.md) | To do |
-| 44 | 8.3 | [Re-check approvals and evidence on resume](44-step-8.3-recheck-approvals.md) | To do |
+| 43 | 8.2 | [Resume from the systems' action history](43-step-8.2-resume.md) | Done |
+| 44 | 8.3 | [Re-check approvals and evidence on resume](44-step-8.3-recheck-approvals.md) | Done |
 | 45 | 8.4 | [Add OpenTelemetry traces and monitors](45-step-8.4-otel-monitors.md) | To do |
 | 46 | 8.5 | [Optional: call the settlement team's agent over A2A](46-step-8.5-a2a-settlement.md) | To do |
 | 47 | 8.6 | [Run UC-32 to UC-34 plus earlier cases and tag v8](47-step-8.6-v8-runs.md) | To do |
