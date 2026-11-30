@@ -17,6 +17,7 @@ Step 7.7: `team --mode orchestrator` runs them under an orchestrator agent (orch
 Step 8.1: every team run saves a checkpoint; `--crash-at <point> [--kill]` injects a crash (checkpoint.py).
 Step 8.2: `resume-case` crashes a case at a point and resumes it, naive or safe (resume.py).
 Step 8.4: every recorded run writes its OpenTelemetry spans (telemetry.py) and runs the monitors (monitors.py).
+Step 9.1: every model call goes through the gateway (gateway.py); its log is in the run record (`gateway`).
 """
 
 from __future__ import annotations
@@ -41,7 +42,7 @@ from incident_center.agent import ACTION_TOOLS, INSTRUCTIONS, READING_TOOLS, Inc
 from incident_center.config import PROJECT_ROOT, resolve_model, team_configuration  # noqa: E402
 from incident_center.checkpoint import Checkpoint, Crash  # noqa: E402
 from incident_center.resume import first_half, resume  # noqa: E402
-from incident_center import telemetry  # noqa: E402
+from incident_center import gateway, telemetry  # noqa: E402
 from incident_center.telemetry import read_spans  # noqa: E402
 from incident_center.monitors import run_monitors  # noqa: E402
 from incident_center.gatekeeper import list_catalog, write_lock  # noqa: E402
@@ -127,6 +128,7 @@ def run_once(scenario: str, tier: str | None, kind: str = "dev", catalog: str = 
     # capture_run_messages keeps the conversation even when the run raises, so a failed run still has a trace
     # and a results line (a failure is exactly when you most need to read what happened).
     telemetry.begin(run_id)  # step 8.4: this run's spans go to results/spans/<run_id>.jsonl
+    gateway.begin(run_id)  # step 9.1: every model call of this run is logged by the gateway
     start_tick = sim.state.tick
     started = time.perf_counter()
     with capture_run_messages() as messages:
@@ -190,10 +192,17 @@ def _observe(report: Any, component: str | None, trace: list, sim: Simulator, me
     checks there move simulated time forward, and the monitors must see the state the run left."""
     path = telemetry.end()
     spans = read_spans(path) if path else []
+    calls = gateway.end()
     alerts = run_monitors(report=report, component=component, trace=trace, sim=sim, spans=spans, cost_usd=usage_from_messages(messages)["cost_usd"])
     for item in alerts:
         print(f"ALERT {item['monitor']}: {item['detail']}")
-    return {"spans": str(path.relative_to(PROJECT_ROOT)) if path else None, "alerts": alerts}
+    # Step 9.1: the gateway's log of this run: every model call with its role, configured model and the model that
+    # answered (summary per role, then each call).
+    return {
+        "spans": str(path.relative_to(PROJECT_ROOT)) if path else None,
+        "alerts": alerts,
+        "gateway": {**calls.summary(), "log": calls.calls} if calls else None,
+    }
 
 
 def _run_agent(model: str, brief: dict, deps: IncidentDeps, toolsets: list) -> tuple[int, str, str | None, IncidentReport | None]:
@@ -381,6 +390,7 @@ def team_once(
             print(role_run.output.model_dump_json(indent=2))
 
     telemetry.begin(run_id)
+    gateway.begin(run_id)
     start_tick = sim.state.tick
     started = time.perf_counter()
     try:
@@ -393,6 +403,7 @@ def team_once(
     except Crash as crash:
         print(f"\nCRASHED at {crash}: not recorded. Checkpoint: {deps.checkpoint.path.relative_to(PROJECT_ROOT)} (last saved: {deps.checkpoint.data['last']})")
         telemetry.end()
+        gateway.end()
         return 5, None
     latency_s = time.perf_counter() - started
     for call in deps.tools.trace:
@@ -498,6 +509,7 @@ def resume_case(
             print(role_run.output.model_dump_json(indent=2))
 
     telemetry.begin(run_id)
+    gateway.begin(run_id)
     start_tick = sim.state.tick
     started = time.perf_counter()
     result, summary = resume(deps, saved, models, safe, on_role=show)

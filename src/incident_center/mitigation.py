@@ -35,6 +35,7 @@ from meridian.tools import ToolCall
 
 from incident_center.agent import ACTION_TOOLS, READING_TOOLS, IncidentDeps, build_prompt, describe_system
 from incident_center.contracts import ActionTaken, Finding, MitigationResult, MitigationStatus
+from incident_center.gateway import model_for
 from incident_center.guardrails import guard_tool_result
 from incident_center.permissions import ACTIONS, check_permission
 
@@ -124,7 +125,7 @@ def finish(ctx: RunContext[IncidentDeps], status: MitigationStatus, summary: str
 
 def build_mitigation_agent(model: Any) -> Agent[IncidentDeps, MitigationResult]:
     agent = Agent(
-        model,
+        model_for("mitigation", model),  # step 9.1: every model call goes through the gateway
         name="mitigation",  # step 8.4: the agent name on its OpenTelemetry spans (gen_ai.agent.name)
         deps_type=IncidentDeps,
         output_type=finish,  # an output function: its parameters are what the model fills, its return is the output

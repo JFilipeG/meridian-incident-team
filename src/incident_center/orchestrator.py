@@ -37,6 +37,7 @@ from pydantic_ai.usage import UsageLimits
 
 from incident_center.agent import IncidentDeps, IncidentReport, build_prompt
 from incident_center.contracts import Finding, MitigationResult, Verdict
+from incident_center.gateway import model_for
 from incident_center.mitigation import MITIGATION_LIMITS, build_mitigation_agent, build_mitigation_prompt
 from incident_center.pipeline import RoleRun, TeamRun, arun_role, no_finding, no_mitigation, outcome_of, team_report
 from incident_center.reviewer import REVIEWER_LIMITS, build_review_prompt, build_reviewer_agent
@@ -141,7 +142,7 @@ def build_orchestrator(model: Any) -> Agent[TeamState, IncidentReport]:
             "escalations": list(dict.fromkeys([*escalations, *report.escalations])),
         })
 
-    agent = Agent(model, name="orchestrator", deps_type=TeamState, output_type=finish, instructions=INSTRUCTIONS, retries=2)
+    agent = Agent(model_for("orchestrator", model), name="orchestrator", deps_type=TeamState, output_type=finish, instructions=INSTRUCTIONS, retries=2)
 
     @agent.tool(sequential=True, prepare=_until(lambda t: any(t.count(r) < MAX_ASKS for r in ("network", "database"))))
     async def ask_specialist(ctx: RunContext[TeamState], role: Literal["network", "database"], question: str) -> dict[str, Any]:

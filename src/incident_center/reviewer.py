@@ -25,6 +25,7 @@ from pydantic_ai.capabilities import Hooks
 from incident_center.agent import READING_TOOLS, IncidentDeps, build_prompt, describe_system, owning_component
 from incident_center.checks import HEALTHY_READINGS, check_resolved
 from incident_center.contracts import Finding, MitigationResult, Verdict
+from incident_center.gateway import model_for
 from incident_center.guardrails import guard_tool_result
 from pydantic_ai.usage import UsageLimits
 
@@ -67,7 +68,7 @@ def build_review_prompt(brief: dict[str, Any], findings: list[Finding], mitigati
 
 def build_reviewer_agent(model: Any) -> Agent[IncidentDeps, Verdict]:
     agent = Agent(
-        model,
+        model_for("reviewer", model),  # step 9.1: every model call goes through the gateway
         name="reviewer",  # step 8.4: the agent name on its OpenTelemetry spans (gen_ai.agent.name)
         deps_type=IncidentDeps,
         output_type=Verdict,

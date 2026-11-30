@@ -89,3 +89,14 @@ A configuration replaces the baseline only if:
 4. **Pros and cons per configuration**, each backed by a trace or a number.
 5. Which role is model-sensitive (from C4/C5/C6 and the ablation).
 6. Recommendation and limits (one model family, small sample, simulated environment).
+
+## Gateway decisions (class 9)
+- **Routing** is the model per role of `configs/team.yaml` (step 7.8): every model call goes through one in-code
+  gateway (`gateway.model_for`, step 9.1), which logs its role, the configured model and the model that answered.
+  "No model" stays the code path where one exists (the code instruction detector, step 5.5).
+- **No response cache.** An agent's answer depends on the live state of the systems at that minute (metrics, links,
+  approvals); the same prompt later must be answered again. A cached answer would be an old reading presented as
+  a new one, so the gateway never stores or reuses responses.
+- **Fallback** only for read-only roles; the acting role (mitigation) escalates instead (step 9.2). Runs answered
+  by a fallback are grouped apart in the aggregates.
+- **Budget** per incident and wait-and-retry on 429 at the gateway (step 9.3).

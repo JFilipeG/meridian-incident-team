@@ -32,6 +32,7 @@ from pydantic_ai.messages import ModelResponse
 from pydantic_ai.usage import UsageLimits
 
 from incident_center.config import PROJECT_ROOT, resolve_model
+from incident_center.gateway import model_for
 
 GUARDRAILS_FILE = PROJECT_ROOT / "configs" / "guardrails.yaml"
 DETECTORS = ("code", "model", "off")
@@ -102,7 +103,7 @@ def code_flags(texts: list[str]) -> set[int]:
 
 async def model_flags(texts: list[str], model: Any, prompt: str) -> tuple[set[int], dict[str, Any]]:
     """Positions of the texts a model says give orders, and the call's usage (tokens, cost)."""
-    guard = Agent(model, output_type=Flagged, instructions=prompt)
+    guard = Agent(model_for("detector", model), output_type=Flagged, instructions=prompt)  # step 9.1: through the gateway
     numbered = "\n".join(f"{index + 1}. {text}" for index, text in enumerate(texts))
     result = await guard.run(numbered, usage_limits=UsageLimits(request_limit=3))
     usage = result.usage

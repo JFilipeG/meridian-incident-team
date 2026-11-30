@@ -41,6 +41,7 @@ from incident_center.handover import FINISHED_READS, read_key
 from incident_center.logs import lines_of_template, summarize
 from incident_center.memory_policy import SAVE_REQUEST, origin_of, write_note
 from incident_center.memory_recall import recall_notes
+from incident_center.gateway import model_for
 from incident_center.guardrails import guard_tool_result
 from incident_center.injection import load_guardrails, new_injection_record
 from incident_center.permissions import approver_for, check_permission, load_approval_policy
@@ -467,7 +468,7 @@ def build_agent(model: str, toolsets: list[Any] | None = None) -> Agent[Incident
     servers are bound to one run's simulator.
     """
     agent = Agent(
-        model,
+        model_for("incident", model),  # step 9.1: every model call goes through the gateway
         name="incident",  # step 8.4: the agent name on its OpenTelemetry spans (gen_ai.agent.name)
         toolsets=toolsets or [],
         deps_type=IncidentDeps,
