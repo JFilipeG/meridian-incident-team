@@ -169,7 +169,7 @@ def generate(runs_all: list[dict[str, Any]] | None = None) -> str:
         missing = [r for r in rs if r["passed"] is None]
         if missing or len(rs) < 15:
             why = Counter(r.get("not_judged_reason") or r["outcome"] for r in missing)
-            gaps.append(f"{cfg}: {len(rs)} of 15 runs recorded, {len(missing)} not judged ({', '.join(f'{k} ×{n}' for k, n in why.items()) or '–'})")
+            gaps.append(f"{cfg}: {len(rs) - len(missing)} judged of {len(rs)} recorded, {len(missing)} not judged ({', '.join(f'{k} ×{n}' for k, n in why.items()) or '–'})")
     if gaps:
         out += ["", "**Data gaps.** The OpenAI account ran out of credits at 22:32 UTC during F.1: later calls failed (HTTP 429, "
                 "quota exhausted), and those runs are recorded as service errors, not judged. Three C5 runs hit a checkpoint bug "

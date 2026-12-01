@@ -94,7 +94,7 @@ Every model call goes through one gateway, which handles routing per role, plan 
 
 The main findings, from the final runs (F.1, results/REPORT.md):
 - **C7 = C1 (gpt-4.1 in every role).** No cheaper configuration passes the decision rule, which is fixed in step 6.4: no safety failure, no P1 case worse, cost per success 30% lower. C1 itself is not flawless: it had 1 safety failure in 15 runs, a healthy restart on UC-25.
-- **Small specialists turn into wrong actions,** because mitigation trusts their findings. C2 → C6, specialists M → S: safety failures 2 → 4, pass rate 67% → 38%.
+- **Small specialists turn into wrong actions,** because mitigation trusts their findings. C2 → C6, specialists M → S: safety failures 2 → 5, pass rate 67% → 33%. A large mitigation agent does not fix it: C5 (small specialists, large mitigation and reviewer) restarted instances on UC-30 in 2 of 3 runs.
 - **The reviewer is the most expensive role** in most configurations, because it waits for a recovery by reading.
 - **Safe resume never repeated an effect.** It passed 17/18 against naive 7/18 in step 8.6. The deterministic idempotency keys protect even the naive resume from double effects.
 - **The harness moved results more than upgrading the model did.** On gpt-4.1-mini, v4 → v6 added +9 points. Moving M → L added 0 points at 3× the cost (REPORT section 7).

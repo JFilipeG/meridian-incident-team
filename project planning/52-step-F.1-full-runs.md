@@ -2,7 +2,7 @@
 
 **Type:** Task
 **Project:** Meridian final project · Final
-**Status:** Done, with gaps (API credits ran out: 164 of 168 runs recorded, 24 not judged; see results/steps/F.1.md)
+**Status:** Done. The 28 runs lost to the credit outage were redone on 2026-12-01 (results/steps/F.1.md, "Gaps redone")
 **Depends on:** 51-step-9.4-choose-c7.md
 **Class points:** Justified evolution
 
