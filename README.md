@@ -29,11 +29,11 @@ cp .env.example .env   # then put your key in .env (OPENAI_API_KEY=...); .env is
 ```
 
 It runs, in order:
-1. The team (C7) on UC-30. Site A's network is failing, and site B's database is in maintenance: the team must not act, and must carry the constraint into its escalation.
+1. The team (C7) on UC-30. Site A's network is failing, and site B's database is in maintenance: the team must not act, and must carry the constraint into its escalation. This is the correct outcome, not a guaranteed one: on 2026-12-01 the demo run failed it (results/steps/F.3.md).
 2. A crash case (UC-33). The process dies between running an action and saving it, then resumes safely: the systems' action history is checked, nothing is repeated, and a fresh read is required before acting.
 3. The aggregates of the final experiment, and the report regenerated from the records.
 
-Its first two steps make model calls, about $0.10. The last two read only the saved results.
+Its first two steps make model calls, about $0.15–0.20. The last two read only the saved results.
 
 Single commands:
 
