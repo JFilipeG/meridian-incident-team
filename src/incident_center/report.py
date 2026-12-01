@@ -175,6 +175,15 @@ def generate(runs_all: list[dict[str, Any]] | None = None) -> str:
                 "quota exhausted), and those runs are recorded as service errors, not judged. Three C5 runs hit a checkpoint bug "
                 "(fixed after F.1) and are not judged either (step 1.4's rule: a harness bug says nothing about the models). "
                 "Rates are over judged runs only: " + "; ".join(gaps) + "."]
+        # F.1 gaps: the lost runs were redone after the credits were topped up, at a later commit (same prompts, agents
+        # and configs). They are F.1 runs; the failed ones stay in runs.jsonl, not judged.
+        commits = Counter(r["git_commit"][:7] for r in runs_all if r["step"] == FINAL_STEP)
+        if len(commits) > 1:
+            first, *later = [c for c, _ in commits.most_common()]
+            redone = sum(n for c, n in commits.items() if c != first)
+            out[-1] += (f" After the credits were topped up, {redone} runs were redone to fill the gaps (commit {', '.join(later)}; "
+                        f"the rest of F.1 ran at {first}). Only the checkpoint lock and the gateway's quota handling changed in "
+                        "between; prompts, agents and configurations did not.")
     rule = load_rule()
     rule = {**rule, **rule["team"], "baseline": f"{FINAL_STEP} C1 orchestrator"}
     decisions = decide([r for rs in team.values() for r in rs], rule)

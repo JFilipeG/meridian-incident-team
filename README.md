@@ -115,6 +115,6 @@ The main findings, from the final runs (F.1, results/REPORT.md):
 The project was built with **Claude Code (Claude Opus 5.5)** as a pair programmer.
 - The student drove every step ("Start X.Y") and set the rules: small steps, explanations as code comments, never edit `meridian/`, never print the API key.
 - Claude wrote most of the code, the tickets (from docs/STRATEGY.md), the offline tests and the results tables, all generated from `runs.jsonl` by scripts.
-- Each step was reviewed against its ticket (pr-review skill) before its commit, and logged with its decisions in the learning log.
+- Each step was checked against its ticket before its commit, and logged with its decisions in the learning log. The pr-review skill was not run on every step: from 7.6 on, the check was done in the session, without the skill.
 - Every number in the results comes from recorded runs, not from the assistant's text.
 - The course material (`gen-ai-course` labs, commit 090dde4) is cited in the code where an idea comes from it.
